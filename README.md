@@ -39,7 +39,8 @@
 
 - **命令行是真的**：真 `<input>`（手机唤起正常键盘、支持输入法）、↑↓ 翻历史、Tab 补全
   （命令名与节点名，bash 式两段补全）、Ctrl+L 清屏、Ctrl+C 中断；
-- **点输出**：`ls` 里的节点名、`cat` 底部的提示、`help` 里的示例——带下划线的词点一下就执行；
+- **点输出**：`ls` 里的节点名点一下 = 替你执行 `cat <节点>`，这台机器的数据接着摊进会话里；
+  `cat` 底部的提示与 `help` 里的示例点一下就执行；
 - **直接开打**：页面没聚焦时敲任意可打印字符，自动聚焦输入框并把这个字符补进去（桌面上
   打开就能敲）；
 - **tail -f**：新输出出现时自动滚到底；但**你往上翻着看的时候，后台的数据刷新不会把你拽回去**；
@@ -60,8 +61,7 @@
 
 ## 安装
 
-把 `theme.tar.gz`（或本仓库的 `dist/` + `theme.json`）放进 hub 的 `data/themes/tty/`，
-在面板「设置 → 主题」里选 `tty` 即可。
+首次安装需从 Releases 下载 theme.tar.gz 上传至探针后台，后续可在主题卡片上点击从 GitHub 更新。
 
 ## 开发
 
@@ -74,8 +74,10 @@ npm test             # lib 层单测（Node 直跑，无框架）
 npm run package      # 打 theme.tar.gz + sha256
 ```
 
-取景与验收工具在 `tools/`：`shot_tty.mjs`（一条命令拍下整场会话）、`probe_tty.mjs`（抄本/溢出/
-光标量测）、`probe_align.mjs`（进度条列对齐与格子画外）、`preview-cover.mjs`（生成预览封面）。
+取景与验收工具在 `tools/`：`verify_session.mjs`（会话验收，53 条行为断言：开机行 / Tab 补全 /
+历史 / 清屏 / 点名字执行 / 字形宽度 / 溢出）、`shot_tty.mjs`（一条命令拍下整场会话）、
+`probe_tty.mjs`（抄本/溢出/光标量测）、`probe_align.mjs`（进度条列对齐与格子画外）、
+`preview-cover.mjs`（生成预览封面）。
 
 ## 许可
 
