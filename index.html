@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 手机浏览器那一圈（地址栏 / 状态栏）的配色。本主题只有暗色一套（终端就是暗的），
+         所以这里就是一份静态值。色值与 index.css 的 body 背景是同一处：#0a0f0a。 -->
+    <meta name="theme-color" content="#0a0f0a" />
+    <!-- 站点图标：hub 1.4.0 起由面板「设置 → 站点图标」管 —— 站长选好之后 `/favicon.svg`、
+         `/favicon.ico`、`/apple-touch-icon.png` 这几条路径都由 hub 回答（它还会给 index.html 里
+         这两个地址带上内容版本号），换主题也保留。下面两行是**主题自带那份**的地址：hub 上没设
+         图标时按这两个路径回落到主题目录里的 `public/favicon.svg` 与 `public/apple-touch-icon.png`
+         （同一枚站标生成，见 tools/make_site_icon.py）。 -->
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- 标签页标题的占位值：静态 HTML 不可能知道站长把站名改成了什么，真站名要到 JS 里才有。
+         上游这里就是 "Monitor"，保持原样——换成本主题的名字只会让刷新时多闪一跳。 -->
+    <title>Monitor</title>
+    <!-- 缓存里的站名：**必须内联**（冷启动第一帧就是站名，不必等外部文件那一次往返）。
+         站点前面若有 CSP 会挡掉内联脚本，下面那条外部文件照旧补上。
+         键与 src/lib/meta.ts 的 TITLE_CACHE_KEY 一致。 -->
+    <script>
+      ;(function () {
+        var name = null
+        try {
+          name = localStorage.getItem("tty:site_name")
+        } catch (e) {
+          // 隐私模式 / 存储被禁用：没有缓存可用，占位值等下面那条外部文件。
+        }
+        if (name) {
+          document.title = name
+          window.__titleProbeSource = "inline"
+        }
+      })()
+    </script>
+    <!-- 标题的头一步（冷启动时早问一次 /api/me，兼内联被 CSP 挡掉时的兜底）：public/title-probe.js。
+         ★ 必须 async：普通脚本会阻塞解析（入口模块要等它下载并执行完），defer 也会被文档序拖住。
+         「App 已经接管就别再动标题」这个判定探针自己带着（window.__titleOwned）。 -->
+    <script src="/title-probe.js" async></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

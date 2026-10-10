@@ -1,0 +1,167 @@
+/* tty —— 一场 ssh 会话。
+   设计口径：整页就是终端本身 —— 没有窗口边框、没有卡片、没有图片、没有按钮皮。
+   颜色只有五档、全做语义：磷光绿（输出/正常）、暗绿（次要/注释）、琥珀（数字）、红（错误/离线）；
+   对比度实测：绿 14.6:1、暗绿 6.8:1、琥珀 12.0:1、红 7.0:1（全 ≥ AA，正文档 ≥ AAA）。
+   动效只有两处：光标闪烁与开机行出现 —— 系统开了「减弱动态效果」就都不动。 */
+@import "tailwindcss" source(none);
+@source "../index.html";
+@source "../src";
+
+/* 随包字体：JetBrains Mono 官方发行版（v2.304）的 webfont 全量版，两档字重。
+   为什么用全量而不是 Google Fonts 那种拉丁子集：终端字符画的本体就是**方块 / 框线 /
+   箭头**（█ ░ ▁▂▇ ● ○ ─ ↑↓）—— 子集里没有这些字形，它们会掉进回退字体、宽度翻倍，
+   整列对齐当场崩掉（实测 2 倍宽）。全量版两档共 ~186KB，离线可用。许可见 FONTS.md。 */
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+
+@theme {
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+  --color-phos: #44ff77;
+  --color-dim: #3cae63;
+  --color-amber: #ffc24b;
+  --color-red: #ff6b6b;
+}
+
+html { color-scheme: dark; }
+html, body { background: #0a0f0a; }
+
+body {
+  color: var(--color-phos);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  padding-bottom: calc(26px + env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+
+/* 选中 = 反相（真终端的选中就是底色与文字对调） */
+::selection { background: var(--color-phos); color: #0a0f0a; }
+
+/* 扫描线与边角压暗：都极淡（≤0.03）、都静止 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  background: repeating-linear-gradient(to bottom, rgba(68, 255, 119, 0.02) 0 1px, transparent 1px 3px);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 59;
+  background: radial-gradient(130% 100% at 50% 42%, transparent 55%, rgba(0, 0, 0, 0.32) 100%);
+}
+
+/* 会话正文：一栏终端、左对齐；手机整宽。窄屏字号 13 → 14：手机上一个字 13px 太小了，
+   14px 下最长节点名（8 个汉字 + 序号）加固定列仍装得进 390px。 */
+.term { max-width: 1120px; margin: 0 auto; padding: 16px 18px 4px; }
+@media (max-width: 560px) {
+  body { font-size: 14px; }
+  .term { padding: 12px 12px 4px; }
+}
+
+/* 光标块 */
+.cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 0.12em;
+  background: var(--color-phos);
+  vertical-align: text-bottom;
+  animation: tty-blink 1.06s steps(1, end) infinite;
+}
+@keyframes tty-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cursor { animation: none; opacity: 1; }
+}
+
+/* 磷光：只给标题级（prompt、机器名） */
+.glow { text-shadow: 0 0 6px rgba(68, 255, 119, 0.35); }
+
+/* 可点的词：下划线，悬停反相 */
+.linkish {
+  color: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(68, 255, 119, 0.4);
+  text-underline-offset: 3px;
+}
+.linkish:hover,
+.linkish:focus-visible {
+  background: var(--color-phos);
+  color: #0a0f0a;
+  text-decoration: none;
+  outline: none;
+}
+
+/* 字符画（地图、火花线）：保留空格、不折行 */
+.art { white-space: pre; }
+.art .mk { display: inline-block; width: 0.6em; text-align: center; }
+
+/* ls 行：8 列网格；窄屏收成 4 列（状态 / 名字 / 国家 / CPU） */
+.lsrow {
+  display: grid;
+  grid-template-columns: 1.4ch minmax(0, 1fr) 3ch 16ch 16ch 15ch 6ch 15ch;
+  column-gap: 1.2ch;
+}
+@media (max-width: 860px) {
+  .lsrow { grid-template-columns: 1.4ch minmax(0, 1fr) 3ch 15ch; }
+  .lsrow > :nth-child(5),
+  .lsrow > :nth-child(6),
+  .lsrow > :nth-child(7),
+  .lsrow > :nth-child(8) { display: none; }
+}
+
+/* 值栏里的两列：说明文字 | 进度条+读数（固定宽，cat 里 cpu/memory/disk 三行的进度条才能对齐） */
+.barcol { display: grid; grid-template-columns: minmax(0, 1fr) 17ch; column-gap: 1ch; align-items: baseline; }
+
+/* 键值网格（cat / top / status） */
+.kv { display: grid; grid-template-columns: 10ch minmax(0, 1fr); column-gap: 1.5ch; }
+@media (max-width: 560px) { .kv { grid-template-columns: 7ch minmax(0, 1fr); } }
+
+.hr { color: var(--color-dim); user-select: none; }
+
+/* 输入：真 <input> 铺在提示行上，文字与光标全透明 —— 看得见的那份是我们自己画的 */
+.promptline { position: relative; }
+.ghost-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+}
+
+/* 底部状态栏（tmux 风格） */
+.statusbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  height: calc(26px + env(safe-area-inset-bottom));
+  padding: 0 12px env(safe-area-inset-bottom);
+  background: #0d130d;
+  border-top: 1px solid rgba(60, 174, 99, 0.35);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tnum { font-variant-numeric: tabular-nums; }
