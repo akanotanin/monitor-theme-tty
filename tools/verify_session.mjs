@@ -11,7 +11,19 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const BASE = (process.argv[2] || 'http://127.0.0.1:29096').replace(/\/$/, '')
+let BASE = (process.argv[2] || 'http://127.0.0.1:29096').replace(/\/$/, '')
+const UPSTREAM = process.argv[3] || ''
+let serve = null
+if (UPSTREAM) {
+  // 装上「本地 dist + 上游 hub 的 /api/*」再验：拿真实节点验未部署的构建
+  const port = 5239 + Math.floor(Math.random() * 40)
+  serve = spawn('node', ['tools/serve.mjs', String(port), '', '', UPSTREAM], { stdio: 'ignore' })
+  BASE = `http://127.0.0.1:${port}`
+  for (let i = 0; i < 40; i++) {
+    try { await fetch(BASE + '/'); break } catch { await sleep(200) }
+  }
+  console.log(`本地 serve 起在 ${BASE}（/api/* → ${UPSTREAM}）`)
+}
 const PORT = 9820 + Math.floor(Math.random() * 50)
 const CHROME = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -194,14 +206,28 @@ section('map')
   await run('map')
   const out = await lastOutput()
   ok('图例（在线/离线/海岸线）', out.includes('在线') && out.includes('离线') && out.includes('海岸线'))
+  ok('图例海岸线样例 = 象限方块（不再是「. 海岸线」）', out.includes('▞ 海岸线') && !out.includes('. 海岸线'))
   ok('落图统计行', /\d+ 台落图/.test(out))
-  const lines = out.split('\n').length
-  ok(`地图网格 ≥ 20 行（实际 ${lines}）`, lines >= 20)
-  const dots = await ev(`(() => {
+  const geo = JSON.parse(await ev(`(() => {
     const map = [...document.querySelectorAll('.term > div')].filter((el) => el.innerText.includes('海岸线')).pop()
-    return map ? (map.querySelectorAll('.mk').length) : 0
-  })()`)
-  ok(`有节点标记（${dots} 枚）`, dots >= 1)
+    if (!map) return JSON.stringify({ found: false })
+    const art = map.querySelector('.art')
+    const rows = art ? [...art.children] : []
+    const text = rows.map((r) => r.textContent).join('')
+    const coast = [...text].filter((c) => '▘▝▖▗▀▄▌▐▚▞▛▜▙▟█'.includes(c)).length
+    const odd = [...text].filter((c) => c !== ' ' && c !== '●' && c !== '○' && !'▘▝▖▗▀▄▌▐▚▞▛▜▙▟█'.includes(c))
+    return JSON.stringify({
+      found: true, rows: rows.length, widths: rows.map((r) => r.innerText.length), coast,
+      odd: odd.slice(0, 8), mk: map.querySelectorAll('.mk').length, dots: [...text].filter((c) => c === '.').length,
+    })
+  })()`))
+  ok('地图块存在', geo.found === true)
+  const lines = out.split('\n').length
+  ok(`地图网格 = 24 行（实际 ${lines} 行文字）`, geo.rows === 24 && lines >= 24)
+  ok('每行 96 格等宽', geo.widths.length > 0 && geo.widths.every((w) => w === 96), (geo.widths || []).filter((w) => w !== 96).join(','))
+  ok(`海岸线格子够密（${geo.coast} 格）`, geo.coast >= 400)
+  ok('海岸线只用象限方块（没有退回小点/横杠）', geo.odd.length === 0 && geo.dots === 0, geo.odd.join(''))
+  ok(`有节点标记（${geo.mk} 枚）`, geo.mk >= 1)
 }
 
 section('help / 未知命令 / 补全 / 历史')
@@ -316,4 +342,5 @@ section('标题与控制台')
 console.log(`\n合计 ${pass} PASS / ${fail} FAIL`)
 ws.close()
 chrome.kill()
+if (serve) serve.kill()
 process.exit(fail ? 1 : 0)

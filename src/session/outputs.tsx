@@ -14,11 +14,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { api, speedHistory, type Node } from "@/lib/api"
 import { barCells, spark, tiny, tinyUptime, tone } from "@/lib/ascii"
 import { bytes, CYCLES, daysUntil, money, percent, rate, uptime } from "@/lib/format"
+import { buildMap } from "@/lib/map"
 import { cny, budgetOf } from "@/lib/money"
 import { remarkChips } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
 import { summarize } from "@/lib/summary"
-import { CITY_HINTS, COUNTRY_LL, WORLD_OUTLINES } from "@/lib/world"
 import { THEME, THEME_VERSION, type Me } from "@/lib/meta"
 import type { Parsed } from "@/session/parse"
 
@@ -481,81 +481,32 @@ export function ChartsOutput({ ctx, name }: { ctx: Ctx; name: string }) {
 
 /* ─────────────────────────── map ─────────────────────────── */
 
-const MAP_W = 96
-const MAP_H = 26
-
-type Cell = { ch: string; cls: string; mk?: boolean }
-
-function llOf(n: Node): [number, number] | null {
-  for (const h of CITY_HINTS) if (h.match.test(n.name)) return h.ll
-  return COUNTRY_LL[n.country] ?? null
-}
-
-function buildMapCells(nodes: Node[]): { grid: Cell[][]; plotted: number } {
-  const grid: Cell[][] = Array.from({ length: MAP_H }, () =>
-    Array.from({ length: MAP_W }, () => ({ ch: " ", cls: "" })),
-  )
-  const put = (lon: number, lat: number, ch: string, cls: string, mk = false) => {
-    const x = Math.floor(((lon + 180) / 360) * MAP_W)
-    const y = Math.floor(((90 - lat) / 180) * MAP_H)
-    if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) return
-    grid[y][x] = { ch, cls, mk }
-  }
-  // 海岸线：相邻两点间插值（>1.5° 一步）；跨日期变更线的段跳过（等距投影画不下）
-  for (const ring of WORLD_OUTLINES) {
-    for (let i = 0; i < ring.length; i++) {
-      const [lon1, lat1] = ring[i]
-      const [lon2, lat2] = ring[(i + 1) % ring.length]
-      if (Math.abs(lon2 - lon1) > 180) continue
-      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(lon2 - lon1), Math.abs(lat2 - lat1)) / 1.5))
-      for (let s = 0; s <= steps; s++) {
-        put(lon1 + ((lon2 - lon1) * s) / steps, lat1 + ((lat2 - lat1) * s) / steps, ".", "text-dim")
-      }
-    }
-  }
-  let plotted = 0
-  for (const n of nodes) {
-    const ll = llOf(n)
-    if (!ll) continue
-    plotted++
-    put(ll[0], ll[1], n.online ? "●" : "○", n.online ? "text-phos" : "text-red", true)
-  }
-  return { grid, plotted }
-}
-
 export function MapOutput({ ctx }: { ctx: Ctx }) {
-  // 只按「节点集合 + 在线状态」重建（推送每几秒一次，别把 2600 格重建在每次推送里）。
+  // 只按「节点集合 + 在线状态」重建（推送每几秒一次，别把 2304 格重建在每次推送里）；
+  // 海岸线位图是静态的，在 lib/map 里只算一遍，这里只叠节点标记。
   const sig = useMemo(() => ctx.nodes.map((n) => `${n.id}${n.online ? "1" : "0"}`).join(""), [ctx.nodes])
-  const { grid, plotted } = useMemo(() => buildMapCells(ctx.nodes), [sig]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, plotted } = useMemo(() => buildMap(ctx.nodes), [sig]) // eslint-disable-line react-hooks/exhaustive-deps
   const up = ctx.nodes.filter((n) => n.online).length
   return (
     <div>
       <div className="text-dim">{"# map — " + ctx.nodes.length + " 台 · " + up + " 在线 · " + plotted + " 台落图"}</div>
       <div className="art mt-1 text-[11px] leading-[1.2]">
-        {grid.map((row, y) => {
-          const runs: { text: string; cls: string; mk: boolean }[] = []
-          for (const c of row) {
-            const last = runs[runs.length - 1]
-            if (last && last.cls === c.cls && !c.mk) last.text += c.ch
-            else runs.push({ text: c.ch, cls: c.cls, mk: !!c.mk })
-          }
-          return (
-            <div key={y}>
-              {runs.map((r, i) =>
-                r.mk ? (
-                  <span key={i} className={"mk " + r.cls}>{r.text}</span>
-                ) : r.cls ? (
-                  <span key={i} className={r.cls}>{r.text}</span>
-                ) : (
-                  <span key={i}>{r.text}</span>
-                ),
-              )}
-            </div>
-          )
-        })}
+        {rows.map((runs, y) => (
+          <div key={y}>
+            {runs.map((r, i) => {
+              const cls =
+                r.kind === "coast" ? "text-dim" : r.kind === "online" ? "mk text-phos" : r.kind === "offline" ? "mk text-red" : ""
+              return cls ? (
+                <span key={i} className={cls}>{r.text}</span>
+              ) : (
+                <span key={i}>{r.text}</span>
+              )
+            })}
+          </div>
+        ))}
       </div>
       <div className="text-dim">
-        {"● 在线 · "}<span className="text-red">○ 离线</span>{" · . 海岸线"}
+        {"● 在线 · "}<span className="text-red">○ 离线</span>{" · ▞ 海岸线"}
       </div>
     </div>
   )
