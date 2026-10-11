@@ -73,7 +73,7 @@ const rowsNew = Array.from({ length: 30 }, (_, i) => ({
   ts: now - (30 - i) * 60, cpu: 20 + (i % 5), mem_used: GB, disk_used: 10 * GB,
   net_rx: 1024, net_tx: 2048, swap_used: 100 * 1024 * 1024, tcp: 40 + (i % 10), udp: 8, procs: 90 + i,
 }))
-const rowsOld = rowsNew.map(({ swap_used, tcp, udp, procs, ...rest }) => rest)
+const rowsOld = rowsNew.map(({ swap_used: _s, tcp: _t, udp: _u, procs: _p, ...rest }) => rest)
 
 /* ------------------------------------------------------------------ 桩服务器 */
 

@@ -3,7 +3,7 @@
 // 用法：node tools/serve.mjs [端口=5199] [config JSON 文件] [nodes JSON 文件] [上游 hub]
 //   node tools/serve.mjs 5199 '{"listTop":"groups"}' tools/fake_nodes.json
 //   node tools/serve.mjs 5199 '' '' http://127.0.0.1:28081     # /api/* 转给真 hub（经隧道），静态仍走本机
-//   node tools/serve.mjs 5199 '' '' https://komari.im          # 直接对着真 1.4.1 hub（含 WS 中继）
+//   node tools/serve.mjs 5199 '' '' https://<你的站点>      # 直接对着线上 hub（含 WS 中继，真 1.4.1 也走得通）
 //
 // 三条能力，各有各的用途：
 //   · **上游 hub**：桩数据只有节点列表，历史指标全是空对象；把 /api/* 转给真 hub、静态文件
@@ -100,7 +100,7 @@ const server = createServer((req, res) => {
   if (path.startsWith('/api/')) {
     if (UPSTREAM) {
       // 转给真 hub：方法与查询串原样带走，Host 换成上游自己的，浏览器 UA 一并转过去
-      // （komari.im 那类 zone 对非浏览器签名的请求回 403）。
+      // （有些防护型 CDN 对非浏览器签名的请求会回 403）。
       const up = new URL(UPSTREAM + path + url.search)
       const mod = up.protocol === 'https:' ? httpsRequest : httpRequest
       const proxied = mod(up, { method: req.method, headers: { host: up.host, accept: req.headers.accept || '*/*', 'user-agent': req.headers['user-agent'] || 'monitor-theme-tty-dev' } }, (r) => {

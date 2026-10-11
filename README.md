@@ -1,6 +1,6 @@
 # tty
 
-![tty](preview.png)
+![tty](preview.png?v=2)
 
 极简探针（Monitor）的第三方主题。纯静态前端，只读 hub 的公开接口，字体与图标都自带，离线可用。
 
@@ -13,11 +13,11 @@
 
 首页：开机三行 + 自动 `ls`（一百台机群），底部提示符与状态栏。
 
-![首页](preview-session.png)
+![首页](preview-session.png?v=2)
 
 `map` —— 世界地图（字符画）：96×24 的字符格，海岸线用 2×2 子像素的方块字符连成细线；节点在线实心、离线空心：
 
-![map](preview-map.png)
+![map](preview-map.png?v=2)
 
 `neofetch` —— 站点名片：窗口 logo + 机群合计（内存 / 磁盘 / 网速 / 最久在线的机器 / 预算）：
 
