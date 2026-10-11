@@ -15,6 +15,8 @@ dist-ssr
 # 打包与取景的临时产物
 /release/
 /shots/
+# 站标源图：由 tools/make_site_icon.py 生成、只供 make_icons.py 使用，不进包也不进库
+/preview-src/
 
 # Editor directories and files
 .vscode/*

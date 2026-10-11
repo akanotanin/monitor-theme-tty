@@ -32,7 +32,7 @@ if (stale.length) {
 }
 
 // public/ 里的东西必须原样落到 dist/：站点图标、标题探针、字体都是静态文件，缺了页面照样 200。
-for (const file of ['dist/favicon.svg', 'dist/favicon.ico', 'dist/apple-touch-icon.png', 'dist/title-probe.js', 'dist/fonts']) {
+for (const file of ['dist/favicon.svg', 'dist/favicon.ico', 'dist/apple-touch-icon.png', 'dist/apple-touch-icon-precomposed.png', 'dist/title-probe.js', 'dist/fonts']) {
   if (!existsSync(file)) throw new Error(`dist/ 里缺 ${file}，public/ 没被拷进去？`)
 }
 

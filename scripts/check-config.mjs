@@ -1,11 +1,13 @@
 // 主题清单与源码的一致性检查（npm run check / CI 的 npm run package 都会跑它）。
 //
-// 检查三件事：
+// 检查四件事：
 //   ① theme.json 的身份与设置项（tty 没有设置项：整站就是终端，没有可配的）；
 //   ② 站名缓存键在**三处**一致（index.html 的内联脚本 / public/title-probe.js / src/lib/meta.ts）
 //      —— 键错一处，标签页标题的冷启动优化就静默失效；
-//   ③ 打包要用的静态件都在（三档字体、三份图标兜底、字体栈声明）。
-import { existsSync, readFileSync } from "node:fs"
+//   ③ 打包要用的静态件都在（两档字体、**四份**图标兜底、字体栈声明）；
+//   ④ 全站只有 src/lib/storage.ts 允许直接碰 Web Storage（hub 1.4.1：禁用站点数据时
+//      访问会抛 SecurityError，裸调用会把 React 的 effect 打断 = 整页白屏）。
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 
 let fail = 0
 const check = (name, ok, extra = "") => {
@@ -37,8 +39,32 @@ for (const weight of [400, 500]) {
 const css = readFileSync("src/index.css", "utf8")
 check('字体栈以 "JetBrains Mono" 打头', css.includes('--font-mono: "JetBrains Mono"'))
 
-for (const file of ["public/favicon.svg", "public/favicon.ico", "public/apple-touch-icon.png"]) {
+for (const file of [
+  "public/favicon.svg",
+  "public/favicon.ico",
+  "public/apple-touch-icon.png",
+  "public/apple-touch-icon-precomposed.png",
+]) {
   check(`站点图标兜底：${file}`, existsSync(file))
+}
+
+// ④ Web Storage 的裸调用只许出现在 storage.ts（安全包装）里：浏览器禁用站点数据时
+// localStorage 抛 SecurityError，别的上下文（index.html 内联、title-probe.js）各自带
+// try/catch，这里盯住 src/ 这一侧。
+{
+  const files = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) walk(path)
+      else if (/\.(ts|tsx)$/.test(entry.name)) files.push(path)
+    }
+  }
+  walk("src")
+  const offenders = files.filter(
+    (file) => file !== "src/lib/storage.ts" && /localStorage|sessionStorage/.test(readFileSync(file, "utf8")),
+  )
+  check("localStorage 只出现在 src/lib/storage.ts（其余走安全包装）", offenders.length === 0, offenders.join(", "))
 }
 
 console.log(fail ? `\n${fail} 项不一致` : "\n全部一致")

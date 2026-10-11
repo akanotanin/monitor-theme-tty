@@ -13,6 +13,9 @@ export const THEME_VERSION = "1.0.0"
 /** 标签页标题的站名缓存键。 */
 export const TITLE_CACHE_KEY = "tty:site_name"
 
+/** 会话记忆：上一场会话开始时的时间戳（epoch ms 的字符串）。开机第一行读它。 */
+export const LAST_LOGIN_KEY = "tty:last_login"
+
 /**
  * 页脚署名（tmux 状态栏右端那枚「Theme: tty」）指向的源码仓库 —— 与 theme.json 的
  * `url` 是同一个地址。仓库还没建时是空串，状态栏那截退回纯文本。

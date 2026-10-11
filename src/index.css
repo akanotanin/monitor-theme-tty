@@ -107,10 +107,11 @@ body::before {
 .art { white-space: pre; }
 .art .mk { display: inline-block; width: 0.6em; text-align: center; }
 
-/* ls 行：8 列网格；窄屏收成 4 列（状态 / 名字 / 国家 / CPU） */
+/* ls 行：8 列网格；窄屏收成 4 列（状态 / 名字 / 国家 / CPU）。
+   up 列 8ch：离线机器那格放「off 22h」这种「离上次上报多久」（最长 off 999d = 8 格）。 */
 .lsrow {
   display: grid;
-  grid-template-columns: 1.4ch minmax(0, 1fr) 3ch 16ch 16ch 15ch 6ch 15ch;
+  grid-template-columns: 1.4ch minmax(0, 1fr) 3ch 16ch 16ch 15ch 8ch 15ch;
   column-gap: 1.2ch;
 }
 @media (max-width: 860px) {
@@ -127,6 +128,13 @@ body::before {
 /* 键值网格（cat / top / status） */
 .kv { display: grid; grid-template-columns: 10ch minmax(0, 1fr); column-gap: 1.5ch; }
 @media (max-width: 560px) { .kv { grid-template-columns: 7ch minmax(0, 1fr); } }
+
+/* neofetch 名片：logo 与信息并排；窄屏（一部手机横过来都放不下 12 + 28 格）上下堆叠 */
+.fetch { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 3ch; align-items: start; }
+.fetch .logo { line-height: 1.32; }
+@media (max-width: 720px) {
+  .fetch { grid-template-columns: minmax(0, 1fr); row-gap: 0.75em; }
+}
 
 .hr { color: var(--color-dim); user-select: none; }
 

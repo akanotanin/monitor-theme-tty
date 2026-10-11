@@ -11,16 +11,16 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 
-import { api, speedHistory, type Node } from "@/lib/api"
+import { api, offlineSeconds, speedHistory, type Node } from "@/lib/api"
 import { barCells, spark, tiny, tinyUptime, tone } from "@/lib/ascii"
-import { bytes, CYCLES, daysUntil, money, percent, rate, uptime } from "@/lib/format"
+import { bytes, CYCLES, daysUntil, duration, money, percent, rate, uptime } from "@/lib/format"
 import { buildMap } from "@/lib/map"
 import { cny, budgetOf } from "@/lib/money"
 import { remarkChips } from "@/lib/notes"
 import { searchNodes } from "@/lib/search"
-import { summarize } from "@/lib/summary"
+import { fleetTotals, summarize } from "@/lib/summary"
 import { THEME, THEME_VERSION, type Me } from "@/lib/meta"
-import type { Parsed } from "@/session/parse"
+import { COMMANDS, type Parsed } from "@/session/parse"
 
 export type Ctx = {
   nodes: Node[]
@@ -94,6 +94,10 @@ function LsRow({ node, run }: { node: Node; run: (c: string) => void }) {
   const mem = live && m.mem_total > 0 ? percent(m.mem_used, m.mem_total) : null
   const dsk = live && m.disk_total > 0 ? percent(m.disk_used, m.disk_total) : null
   const up = live ? tinyUptime(m.uptime) : null
+  // 离线机器：up 列改放「离最后一次上报多久」——hub 1.4.0 起有这个字段（last_seen_ago，
+  // 按 hub 时钟算），老 hub 退回 last_seen 自己算；两边都没有（从未上报）才是「—」。
+  const ago = node.online ? null : offlineSeconds(node)
+  const off = ago === null ? null : tinyUptime(Math.max(1, ago))
   return (
     <div className="lsrow" data-tty-node={node.name} data-online={node.online ? "1" : "0"}>
       <span className={node.online ? "text-phos" : "text-red"}>{node.online ? "●" : "○"}</span>
@@ -110,7 +114,9 @@ function LsRow({ node, run }: { node: Node; run: (c: string) => void }) {
       <span className="whitespace-pre">
         {dsk === null ? <span className="text-dim">{"—".padEnd(10 + 4)}</span> : <><Bar pct={dsk} /> <span className={toneCls[tone(dsk)]}>{String(Math.round(dsk)).padStart(3)}%</span></>}
       </span>
-      <span className="whitespace-pre text-right text-dim">{up ?? "—"}</span>
+      <span className="whitespace-pre text-right text-dim" title={ago === null ? undefined : `最后上报 ${duration(ago)} 前`}>
+        {up ?? (off === null ? "—" : `off ${off}`)}
+      </span>
       <span className="whitespace-pre">
         {live ? (
           <>
@@ -181,6 +187,8 @@ export function CatOutput({ ctx, name }: { ctx: Ctx; name: string }) {
   const cpu = live ? m.cpu : null
   const mem = live && m.mem_total > 0 ? percent(m.mem_used, m.mem_total) : null
   const dsk = live && m.disk_total > 0 ? percent(m.disk_used, m.disk_total) : null
+  const swp = live && m.swap_total > 0 ? percent(m.swap_used, m.swap_total) : null
+  const ago = node.online ? null : offlineSeconds(node)
   const chips = remarkChips(node)
   const remain = daysUntil(node.expires_at)
   return (
@@ -195,6 +203,18 @@ export function CatOutput({ ctx, name }: { ctx: Ctx; name: string }) {
       <div className="hr">{"─".repeat(42)}</div>
       <div className="mt-1">
         <KV label="uptime">{live ? <>{uptime(m.uptime)} <span className="text-dim">· load {m.load.map((x) => x.toFixed(2)).join(" ")}</span></> : "—"}</KV>
+        {!node.online && (
+          <KV label="last">
+            {ago === null ? (
+              <span className="text-dim">—</span>
+            ) : (
+              <>
+                <span className="text-amber">{duration(ago)}</span>
+                <span className="text-dim"> 前</span>
+              </>
+            )}
+          </KV>
+        )}
         <KV label="cpu">
           {cpu === null ? (
             <span className="text-dim">—</span>
@@ -225,6 +245,19 @@ export function CatOutput({ ctx, name }: { ctx: Ctx; name: string }) {
             "—"
           )}
         </KV>
+        {live && swp !== null && (
+          <KV label="swap">
+            <span className="barcol">
+              <span>
+                <span className="text-amber">{bytes(m.swap_used)}</span>
+                <span className="text-dim"> / {bytes(m.swap_total)}</span>
+              </span>
+              <span className="whitespace-pre">
+                <Bar pct={swp} /> <span className={toneCls[tone(swp)]}>{Math.round(swp)}%</span>
+              </span>
+            </span>
+          </KV>
+        )}
         <KV label="disk">
           {live ? (
             <span className="barcol">
@@ -341,7 +374,8 @@ export function TopOutput({ ctx }: { ctx: Ctx }) {
 type PingPoint = { task_id: number; ts: number; latency: number | null; band?: [number, number]; loss?: number }
 type Probes = Record<string, string>
 type Loss = Record<string, number>
-type MetricsPoint = { ts: number; cpu: number; mem_used: number; disk_used: number; net_rx: number; net_tx: number }
+/** hub 1.4.1 起历史行里多了 swap_used（桶内均值）；老 hub 没有，判空用。 */
+type MetricsPoint = { ts: number; cpu: number; mem_used: number; disk_used: number; net_rx: number; net_tx: number; swap_used?: number }
 
 function useMetrics(node: Node | undefined, series: "ping" | "metrics") {
   const [data, setData] = useState<{ metrics: MetricsPoint[]; ping: PingPoint[]; probes: Probes; loss?: Loss } | null>(null)
@@ -374,17 +408,19 @@ export function PingOutput({ ctx, name }: { ctx: Ctx; name: string }) {
   }
   if (err) return <Usage text={`ping: 取数失败 — ${err}`} hint="稍后再试，或换一台机器" />
   if (!data) return <div className="text-dim">{"# 正在取 24 小时的探测样本…"}</div>
-  const ids = [...new Set(data.ping.map((p) => p.task_id))]
+  // 缺键（老 hub / 桩）不许炸整页：按空表处理，下面自然走「没有探测样本」那条路。
+  const ping = data.ping ?? []
+  const ids = [...new Set(ping.map((p) => p.task_id))]
   if (!ids.length) return <div className="text-dim">{"# 这台机器 24 小时内没有探测样本（没配 ping 任务？）"}</div>
   return (
     <div>
       <div className="text-dim">{"# ping " + node.name + " — 最近 24 小时"}</div>
       <div className="mt-1">
         {ids.map((id) => {
-          const pts = data.ping.filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
+          const pts = ping.filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
           const values = pts.map((p) => p.latency)
           const nums = values.filter((v): v is number => v !== null && Number.isFinite(v))
-          const label = data.probes[String(id)] ?? `probe-${id}`
+          const label = data.probes?.[String(id)] ?? `probe-${id}`
           if (!nums.length) {
             return (
               <div key={id} className="whitespace-pre">
@@ -427,9 +463,13 @@ export function ChartsOutput({ ctx, name }: { ctx: Ctx; name: string }) {
   }
   if (err) return <Usage text={`charts: 取数失败 — ${err}`} hint="稍后再试" />
   if (!data) return <div className="text-dim">{"# 正在取 24 小时的资源样本…"}</div>
-  const pts = [...data.metrics].sort((a, b) => a.ts - b.ts)
+  // 同上：缺 metrics 键按空表处理（老 hub / 桩），不许炸整页。
+  const pts = [...(data.metrics ?? [])].sort((a, b) => a.ts - b.ts)
   if (!pts.length) return <div className="text-dim">{"# 这台机器 24 小时内没有资源样本"}</div>
   const memTotal = node.metrics?.mem_total ?? node.mem_total
+  // swap 的历史只有 hub 1.4.1 起才有（桶里带 swap_used）；老 hub、或没开 swap 的机器不画这行。
+  const swapTotal = node.metrics?.swap_total ?? node.swap_total
+  const hasSwapHistory = swapTotal > 0 && pts.some((p) => typeof p.swap_used === "number")
   const rows: { label: string; values: (number | null)[]; current: ReactNode }[] = [
     {
       label: "cpu",
@@ -451,6 +491,20 @@ export function ChartsOutput({ ctx, name }: { ctx: Ctx; name: string }) {
         </>
       ),
     },
+    ...(hasSwapHistory
+      ? [
+          {
+            label: "swap",
+            values: pts.map((p) => (typeof p.swap_used === "number" ? (p.swap_used / swapTotal) * 100 : null)),
+            current: (
+              <>
+                <Bar pct={node.metrics ? percent(node.metrics.swap_used, swapTotal) : null} />{" "}
+                <span className="text-dim">{node.metrics ? bytes(node.metrics.swap_used) + " / " + bytes(swapTotal) : "—"}</span>
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       label: "net rx",
       values: pts.map((p) => p.net_rx),
@@ -549,24 +603,29 @@ function Example({ cmd, children, run }: { cmd: string; children: ReactNode; run
 export function HelpOutput({ ctx }: { ctx: Ctx }) {
   const run = ctx.run
   // 例子用**第一台机器的真名**：站点里节点叫什么就点得动什么（写死 tokyo-01 的话，
-  // 中文名的站点点了只会回「没有这台机器」）。
+  // 中文名的站点点了只会回「没有这台机器」）。这张表从 parse.ts 的 COMMANDS 长出来 ——
+  // 命令表只有那一份；彩蛋命令（hidden）不列，留给爱翻的人。
   const first = ctx.nodes[0]?.name ?? "node-01"
   return (
     <div>
       <div className="text-dim">{"# 可用命令 —— 带下划线的词点一下就直接执行"}</div>
       <div className="mt-1">
-        <KV label="ls [筛选]">列出节点（例：<Example cmd={`ls ${first}`} run={run}>ls {first}</Example>）</KV>
-        <KV label="cat <节点>">查看一台机器的详情（例：<Example cmd={`cat ${first}`} run={run}>cat {first}</Example>）</KV>
-        <KV label="top">机群概览（实时刷新）</KV>
-        <KV label="ping <节点>">三网延迟 + 24h 火花线</KV>
-        <KV label="charts <节点>">资源走势（CPU / 内存 / 网络）</KV>
-        <KV label="grep <词>">在名字 / 国家 / 系统里搜（例：<Example cmd={`grep ${first}`} run={run}>grep {first}</Example>）</KV>
-        <KV label="map">世界地图（字符画）</KV>
-        <KV label="status">会话与站点信息</KV>
-        <KV label="history">命令历史</KV>
-        <KV label="clear">清屏（Ctrl+L 也行）</KV>
+        {COMMANDS.filter((c) => !c.hidden).map((c) => (
+          <KV key={c.name} label={c.usage}>
+            {c.summary}
+            {c.example && (
+              <>
+                {"（例："}
+                <Example cmd={c.example(first)} run={run}>
+                  {c.example(first)}
+                </Example>
+                {"）"}
+              </>
+            )}
+          </KV>
+        ))}
       </div>
-      <div className="text-dim">{"# 键盘：↑↓ 翻历史 · Tab 补全（命令与节点名） · Ctrl+C 中断"}</div>
+      <div className="text-dim">{"# 键盘：↑↓ 翻历史 · Tab 补全（命令与节点名） · Ctrl+C 中断 · 每条命令的细则看 man <命令>"}</div>
     </div>
   )
 }
@@ -582,6 +641,149 @@ export function HistoryOutput({ ctx }: { ctx: Ctx }) {
           <span>{h}</span>
         </div>
       ))}
+    </div>
+  )
+}
+
+/* ─────────────────────────── neofetch / man / 彩蛋 ─────────────────────────── */
+
+/** neofetch 的窗口 logo —— 与站点图标同一枚 `>_`（框线字符都在随包字体里，见 FONTS.md）。 */
+function FetchLogo() {
+  return (
+    <div className="art logo" aria-hidden="true">
+      <div className="text-dim">{"╭──────────╮"}</div>
+      <div className="text-dim">
+        {"│ "}
+        <span className="text-phos">{"● ● ●"}</span>
+        {"    │"}
+      </div>
+      <div className="text-dim">{"│          │"}</div>
+      <div className="text-dim">
+        {"│  "}
+        <span className="text-phos glow">{">_"}</span>
+        {"      │"}
+      </div>
+      <div className="text-dim">{"│          │"}</div>
+      <div className="text-dim">{"╰──────────╯"}</div>
+    </div>
+  )
+}
+
+export function NeofetchOutput({ ctx }: { ctx: Ctx }) {
+  const fleet = summarize(ctx.nodes)
+  const totals = fleetTotals(ctx.nodes)
+  const budget = budgetOf(ctx.nodes)
+  const offline = fleet.total - fleet.online
+  const memPct = totals.memTotal > 0 ? percent(totals.memUsed, totals.memTotal) : null
+  const dskPct = totals.diskTotal > 0 ? percent(totals.diskUsed, totals.diskTotal) : null
+  const pairRead = (used: number, total: number, pct: number | null) =>
+    total > 0 ? (
+      <>
+        <span className="text-amber">{bytes(used)}</span>
+        <span className="text-dim">
+          {" / "}
+          {bytes(total)}
+          {pct === null ? "" : ` · ${Math.round(pct)}%`}
+        </span>
+      </>
+    ) : (
+      <span className="text-dim">—</span>
+    )
+  return (
+    <div className="fetch">
+      <FetchLogo />
+      <div className="min-w-0">
+        <div className="text-phos glow">{`visitor@${ctx.me?.site_name || "tty"}`}</div>
+        <div className="hr">{"────────────"}</div>
+        <div className="mt-1">
+          <KV label="host">
+            <span className="text-amber">{fleet.total}</span>
+            <span className="text-dim"> 台 · {fleet.online} 在线</span>
+            {offline > 0 && <span className="text-red"> · {offline} 离线</span>}
+          </KV>
+          <KV label="memory">{pairRead(totals.memUsed, totals.memTotal, memPct)}</KV>
+          {totals.swapTotal > 0 && (
+            <KV label="swap">{pairRead(totals.swapUsed, totals.swapTotal, percent(totals.swapUsed, totals.swapTotal))}</KV>
+          )}
+          <KV label="disk">{pairRead(totals.diskUsed, totals.diskTotal, dskPct)}</KV>
+          <KV label="net">
+            <span className="text-dim">↓</span> <span className="text-amber">{rate(fleet.netRx)}</span>
+            {"  "}
+            <span className="text-dim">↑</span> <span className="text-amber">{rate(fleet.netTx)}</span>
+            <span className="text-dim">（合计）</span>
+          </KV>
+          <KV label="uptime">
+            {totals.longestUp ? (
+              <>
+                <span className="text-dim">最长在线 </span>
+                <span className="text-amber">{uptime(totals.longestUp.seconds)}</span>
+                <span className="text-dim"> · </span>
+                <button className="linkish" onClick={() => ctx.run(`cat ${totals.longestUp!.name}`)}>
+                  {totals.longestUp.name}
+                </button>
+              </>
+            ) : (
+              <span className="text-dim">—</span>
+            )}
+          </KV>
+          {budget.monthly !== null && (
+            <KV label="budget">
+              <span className="text-amber">≈{cny(budget.monthly)}</span>
+              <span className="text-dim">/月 · 剩余 </span>
+              <span className="text-amber">≈{budget.remaining === null ? "—" : cny(budget.remaining)}</span>
+              <span className="text-dim"> · {budget.monthlyCount} 台计费</span>
+            </KV>
+          )}
+          <KV label="theme">
+            <span className="text-phos">{THEME}</span>
+            <span className="text-dim"> v{THEME_VERSION} — 一场 ssh 会话</span>
+          </KV>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ManOutput({ ctx, name }: { ctx: Ctx; name: string }) {
+  const run = ctx.run
+  const first = ctx.nodes[0]?.name ?? "node-01"
+  const cmd = COMMANDS.find((c) => c.name === name.toLowerCase())
+  if (!cmd) {
+    return <Usage text={`man: 没有 ${name} 的手册页`} hint="man <命令> —— 命令名可以 Tab 补全" />
+  }
+  return (
+    <div>
+      <div className="text-dim">{`# man ${cmd.name} — ${cmd.summary}`}</div>
+      <div className="mt-1">
+        <KV label="用法">{cmd.usage}</KV>
+        <KV label="说明">
+          <div>
+            {cmd.man.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        </KV>
+        {cmd.example && (
+          <KV label="示例">
+            <Example cmd={cmd.example(first)} run={run}>
+              {cmd.example(first)}
+            </Example>
+          </KV>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function WhoamiOutput() {
+  return <div>visitor</div>
+}
+
+export function SudoOutput() {
+  return (
+    <div>
+      <div className="text-red">{"visitor is not in the sudoers file.  This incident will be reported."}</div>
+      <div className="text-dim">{"# 这站对访客是只读的 —— 看就好，改不了"}</div>
     </div>
   )
 }
@@ -622,6 +824,18 @@ export function CommandOutput({ parsed, ctx }: { parsed: Parsed; ctx: Ctx }) {
       return <MapOutput ctx={ctx} />
     case "status":
       return <StatusOutput ctx={ctx} />
+    case "neofetch":
+      return <NeofetchOutput ctx={ctx} />
+    case "man":
+      return parsed.args.length ? (
+        <ManOutput ctx={ctx} name={parsed.args.join(" ")} />
+      ) : (
+        <Usage text="man: 缺少命令名" hint="用法: man <命令>（例: man cat）" />
+      )
+    case "whoami":
+      return <WhoamiOutput />
+    case "sudo":
+      return <SudoOutput />
     case "help":
       return <HelpOutput ctx={ctx} />
     case "history":

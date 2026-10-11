@@ -77,10 +77,14 @@ const ev = async (x) => {
 }
 await send('Runtime.enable')
 await send('Page.enable')
+await send('Network.enable')
 const consoleErrors = []
+const wsUrls = []
 ws.addEventListener('message', (e) => {
   const m = JSON.parse(e.data)
   if (m.method === 'Runtime.exceptionThrown') consoleErrors.push(m.params.exceptionDetails.text)
+  // hub 1.4.0 起推送压缩是可选项：浏览器能解压时主题必须带上 ?gzip（拿 URL 钉住这件事）。
+  if (m.method === 'Network.webSocketCreated') wsUrls.push(m.params.url)
 })
 
 const key = async (k, code, vk, modifiers = 0) => {
@@ -104,17 +108,38 @@ const run = async (cmd, wait = 1400) => {
   await enter()
   await sleep(wait)
 }
+const waitPrompt = async () => {
+  for (let i = 0; i < 80; i++) {
+    if (await ev(`!!document.querySelector('[data-slot=prompt] input')`)) break
+    await sleep(250)
+  }
+}
 
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+// 会话记忆（Last login）要从「没有存储」的干净状态开始：这一段先给每条新文档清一次存储。
+// 看完「首次登录」把脚本摘掉，后面的刷新才看得到「上一次」。
+const clearStore = (await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.clear() } catch {}` })).result?.identifier
 await send('Page.navigate', { url: BASE + '/' })
 
 // 等提示行出现 + 开机序列跑完
-for (let i = 0; i < 80; i++) {
-  if (await ev(`!!document.querySelector('[data-slot=prompt] input')`)) break
-  await sleep(250)
-}
+await waitPrompt()
 await sleep(3500)
+
+section('会话记忆（Last login）')
+{
+  const t = await transcript()
+  ok('没有存储时是「首次登录」', t.includes('Last login: 首次登录 on pts/0'), t.split('\n')[0])
+  const stored = await ev(`localStorage.getItem('tty:last_login')`)
+  ok('这一场开始时把时间戳写进了存储', typeof stored === 'string' && Number(stored) > 1e12, String(stored))
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clearStore })
+  await send('Page.navigate', { url: BASE + '/' })
+  await waitPrompt()
+  await sleep(1500)
+  const t2 = await transcript()
+  const want = await ev(`new Date(${Number(stored)}).toLocaleString('zh-CN', { hour12: false })`)
+  ok('刷新一次：Last login = 上一次会话的时间（不是「首次登录」）', t2.includes(`Last login: ${want} on pts/0`) && !t2.includes('首次登录'), String(want))
+}
 
 section('开机与连接')
 {
@@ -157,7 +182,7 @@ section('字体与字符宽度（对齐的地基）')
     }
     const ref = probe('M')
     const out = {}
-    for (const ch of ['█', '░', '▁', '●', '○', '─', '↑', '↓']) out[ch] = probe(ch) / ref
+    for (const ch of ['█', '░', '▁', '●', '○', '─', '↑', '↓', '╭', '╯', '│']) out[ch] = probe(ch) / ref
     return JSON.stringify(out)
   })()`))
   const badGlyphs = Object.entries(ratios).filter(([, r]) => Math.abs(r - 1) > 0.02).map(([ch, r]) => `${ch}=${r.toFixed(2)}`)
@@ -201,6 +226,49 @@ section('ping / charts（取数类）')
   ok('charts：cpu/mem/net 行 + 火花线', ['cpu', 'mem', 'net rx', 'net tx'].every((k) => out2.includes(k)) && /[▁▂▃▄▅▆▇█]/.test(out2))
 }
 
+section('neofetch / man')
+{
+  await run('neofetch')
+  const out = await lastOutput()
+  ok('名片：窗口 logo（╭ ╯ 与 >_）在', out.includes('╭') && out.includes('╯') && out.includes('>_'))
+  ok('名片：合计行齐全（host/memory/disk/net/uptime/theme）', ['host', 'memory', 'disk', 'net', 'uptime', 'theme'].every((k) => out.includes(k)))
+  const side = await ev(`(() => {
+    const f = document.querySelector('.fetch')
+    if (!f || !f.querySelector('.logo')) return 'no-fetch'
+    const logo = f.querySelector('.logo').getBoundingClientRect()
+    const info = f.querySelector('.min-w-0').getBoundingClientRect()
+    return logo.right <= info.left + 1 ? 'side' : 'stacked'
+  })()`)
+  ok('宽屏：logo 与信息并排（logo 右沿 ≤ 信息左沿）', side === 'side', String(side))
+  await run('man cat', 900)
+  const mout = await lastOutput()
+  ok('man cat：用法 / 说明 / 示例 三节 + 用法行原文', mout.includes('用法') && mout.includes('说明') && mout.includes('示例') && mout.includes('cat <节点>'))
+  ok('man 的示例可点（button）', (await ev(`[...document.querySelectorAll('button.linkish')].some((b) => b.textContent.startsWith('cat '))`)) === true)
+  await run('man foo', 900)
+  ok('man 未知命令 → 明确说法', (await lastOutput()).includes('没有 foo 的手册页'))
+  await typeCmd('man su')
+  await key('Tab', 'Tab', 9)
+  ok('Tab 补全 man 的参数（su → sudo）', (await inputValue()) === 'man sudo ', await inputValue())
+  for (let i = 0; i < 9; i++) await key('Backspace', 'Backspace', 8)
+  ok('退格清空 man 输入', (await inputValue()) === '')
+}
+
+section('彩蛋与 exit（新会话）')
+{
+  await run('whoami', 700)
+  ok('whoami → visitor', (await lastOutput()).trim() === 'visitor', await lastOutput())
+  await run('sudo ls', 700)
+  ok('sudo → 经典拒绝', (await lastOutput()).includes('not in the sudoers file'))
+  await run('exit', 600)
+  ok('exit：先给出「Connection to … closed.」', /Connection to .+ closed\./.test(await transcript()))
+  await sleep(2400)
+  const t = await transcript()
+  ok('exit：片刻后自动重登（新的 Last login，且不是「首次登录」）', t.includes('Last login:') && !t.includes('首次登录'))
+  ok('exit：旧会话被清掉（sudo 输出没了、只剩一条 Last login）', !t.includes('sudoers file') && (t.match(/Last login:/g) || []).length === 1)
+  ok('exit：重新挂载 + 重跑 ls', /机群已挂载/.test(t) && /visitor@.+:~\$ ls/.test(t))
+  ok('推送连接带 ?gzip（hub 1.4.0 起可选的压缩帧）', wsUrls.some((u) => u.includes('/api/ws?gzip')), wsUrls.slice(-2).join(' '))
+}
+
 section('map')
 {
   await run('map')
@@ -234,7 +302,7 @@ section('help / 未知命令 / 补全 / 历史')
 {
   await run('help')
   const out = await lastOutput()
-  ok('11 条命令全列', ['ls', 'cat', 'top', 'ping', 'charts', 'grep', 'map', 'status', 'history', 'clear'].every((k) => out.includes(k)))
+  ok('命令表全列（含新增的 neofetch / man）', ['ls', 'cat', 'top', 'ping', 'charts', 'grep', 'map', 'status', 'neofetch', 'man', 'history', 'clear'].every((k) => out.includes(k)))
   const first = await ev(`document.querySelector('.lsrow[data-tty-node]')?.dataset.ttyNode ?? ''`)
   ok('示例命令用的是站里第一台机器的真名', out.includes(`cat ${first}`))
   await run('foo bar')

@@ -14,7 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { StatusBar } from "@/components/StatusBar"
 import { api, useNodes } from "@/lib/api"
-import { TITLE_CACHE_KEY, type Me } from "@/lib/meta"
+import { LAST_LOGIN_KEY, TITLE_CACHE_KEY, type Me } from "@/lib/meta"
+import { readStore, writeStore } from "@/lib/storage"
 import { CommandOutput, PromptText, type Ctx } from "@/session/outputs"
 import { complete, parse, type Parsed } from "@/session/parse"
 
@@ -75,6 +76,39 @@ export default function App() {
     requestAnimationFrame(() => promptRef.current?.scrollIntoView({ block: "nearest" }))
   }, [])
 
+  /**
+   * 开场（首次挂载与 `exit` 之后的重连共用）。Last login 读上一场会话记下的时间戳，
+   * 随即把这一场的时间写回去 —— 下次进来看到的就是「上一次」。存储被禁用时读回 null，
+   * 退化成「首次登录」，其余照常（读写都走 storage.ts 的安全包装，不抛异常）。
+   */
+  const startSession = useCallback(
+    (opts: { fresh: boolean }) => {
+      const list = nodes ?? []
+      const up = list.filter((n) => n.online).length
+      const stored = Number(readStore(LAST_LOGIN_KEY))
+      const last = Number.isFinite(stored) && stored > 0 ? new Date(stored).toLocaleString("zh-CN", { hour12: false }) : "首次登录"
+      writeStore(LAST_LOGIN_KEY, String(Date.now()))
+      const seq: (() => void)[] = [
+        () => push({ kind: "sys", text: `Last login: ${last} on pts/0` }),
+        () => push({ kind: "ok", text: "hub 连接已建立" }),
+        () => push({ kind: "ok", text: `机群已挂载 — ${list.length} 台 · ${up} 在线` }),
+        () => {
+          push({ kind: "echo", cmd: "ls" })
+          push({ kind: "out", parsed: { name: "ls", args: [], raw: "ls" } })
+          scrollBottom()
+        },
+      ]
+      if (opts.fresh) setEntries([])
+      const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches
+      if (reduce) {
+        seq.forEach((f) => f())
+        return
+      }
+      seq.forEach((f, i) => window.setTimeout(f, 180 * (i + 1)))
+    },
+    [nodes, push, scrollBottom],
+  )
+
   const runCommand = useCallback(
     (raw: string) => {
       const text = raw.trim()
@@ -87,10 +121,17 @@ export default function App() {
         return
       }
       push({ kind: "echo", cmd: text })
+      // exit / logout：跟 ssh 一样断开，片刻后自己重连 —— 新的 Last login、重挂机群、重跑 ls。
+      if (p.name === "exit" || p.name === "logout") {
+        push({ kind: "sys", text: `Connection to ${host} closed.` })
+        scrollBottom()
+        window.setTimeout(() => startSession({ fresh: true }), 900)
+        return
+      }
       push({ kind: "out", parsed: p })
       scrollBottom()
     },
-    [push, scrollBottom],
+    [push, scrollBottom, startSession, host],
   )
 
   useEffect(() => {
@@ -99,11 +140,8 @@ export default function App() {
         setMe(m)
         setMeError("")
         if (m.site_name) {
-          try {
-            localStorage.setItem(TITLE_CACHE_KEY, m.site_name)
-          } catch {
-            /* 隐私模式 / 存储被禁用：标题这次改不了，下次冷启动走 index.html 的内联脚本 */
-          }
+          // 存储被禁用时不抛异常、只是记不住（下次冷启动由 index.html 的内联脚本再问一次）。
+          writeStore(TITLE_CACHE_KEY, m.site_name)
           document.title = m.site_name
           ;(window as unknown as { __titleOwned?: boolean }).__titleOwned = true
         }
@@ -115,24 +153,8 @@ export default function App() {
   useEffect(() => {
     if (booted.current || !me || !nodes) return
     booted.current = true
-    const up = nodes.filter((n) => n.online).length
-    const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches
-    const seq: (() => void)[] = [
-      () => push({ kind: "sys", text: `Last login: ${new Date().toLocaleString("zh-CN", { hour12: false })} on pts/0` }),
-      () => push({ kind: "ok", text: "hub 连接已建立" }),
-      () => push({ kind: "ok", text: `机群已挂载 — ${nodes.length} 台 · ${up} 在线` }),
-      () => {
-        push({ kind: "echo", cmd: "ls" })
-        push({ kind: "out", parsed: { name: "ls", args: [], raw: "ls" } })
-        scrollBottom()
-      },
-    ]
-    if (reduce) {
-      seq.forEach((f) => f())
-      return
-    }
-    seq.forEach((f, i) => window.setTimeout(f, 180 * (i + 1)))
-  }, [me, nodes, push, scrollBottom])
+    startSession({ fresh: true })
+  }, [me, nodes, startSession])
 
   const doComplete = useCallback(() => {
     const names = (nodes ?? []).map((n) => n.name)

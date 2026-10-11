@@ -1,0 +1,52 @@
+{
+  "nodes": [
+    {
+      "id": 1, "name": "东京 01", "sort": 1, "public": true, "online": true, "country": "JP", "group": "亚太",
+      "last_seen": 0, "last_seen_ago": 1,
+      "metrics": {
+        "uptime": 15552000, "cpu": 23.4, "load": [0.4, 0.5, 0.6],
+        "mem_total": 2147483648, "mem_used": 1073741824, "swap_total": 1073741824, "swap_used": 134217728,
+        "disk_total": 42949672960, "disk_used": 12884901888,
+        "net_rx": 1048576, "net_tx": 262144, "total_rx": 1099511627776, "total_tx": 549755813888,
+        "month_rx": 2199023255552, "month_tx": 1099511627776, "tcp": 84, "udp": 6, "procs": 142
+      },
+      "os": "Debian GNU/Linux 12 (bookworm)", "kernel": "6.1.0-23-amd64", "arch": "x86_64", "virt": "kvm",
+      "cpu_name": "AMD EPYC 7763 64-Core Processor", "cpu_cores": 2,
+      "mem_total": 2147483648, "swap_total": 1073741824, "disk_total": 42949672960,
+      "agent_version": "1.2.1", "price": 0, "currency": "CNY", "billing_cycle": "monthly",
+      "expires_at": null, "expires_in": null, "traffic_limit": 0, "traffic_mode": "sum", "traffic_reset_day": 1,
+      "total_rx": 1099511627776, "total_tx": 549755813888,
+      "month_rx": 2199023255552, "month_tx": 1099511627776, "month_start": "2026-10-01", "day_rx": 23622320128, "day_tx": 10737418240,
+      "public_remark": "演示数据"
+    },
+    {
+      "id": 2, "name": "法兰克福 01", "sort": 2, "public": true, "online": true, "country": "DE", "group": "欧洲",
+      "last_seen": 0, "last_seen_ago": 2,
+      "metrics": {
+        "uptime": 864000, "cpu": 41.2, "load": [0.8, 0.7, 0.6],
+        "mem_total": 1073741824, "mem_used": 536870912, "swap_total": 0, "swap_used": 0,
+        "disk_total": 21474836480, "disk_used": 16106127360,
+        "net_rx": 524288, "net_tx": 131072, "total_rx": 549755813888, "total_tx": 274877906944,
+        "month_rx": 1099511627776, "month_tx": 549755813888, "tcp": 51, "udp": 4, "procs": 98
+      },
+      "os": "Ubuntu 24.04", "kernel": "6.8.0-45-generic", "arch": "x86_64", "virt": "kvm",
+      "cpu_name": "Intel Xeon Gold 6248", "cpu_cores": 1,
+      "mem_total": 1073741824, "swap_total": 0, "disk_total": 21474836480,
+      "agent_version": "1.2.1", "price": 5, "currency": "EUR", "billing_cycle": "monthly",
+      "expires_at": "2026-12-01", "expires_in": 51, "traffic_limit": 1099511627776, "traffic_mode": "sum", "traffic_reset_day": 1,
+      "total_rx": 549755813888, "total_tx": 274877906944,
+      "month_rx": 1099511627776, "month_tx": 549755813888, "month_start": "2026-10-01", "day_rx": 10737418240, "day_tx": 5368709120
+    },
+    {
+      "id": 3, "name": "马尼拉 01", "sort": 3, "public": true, "online": false, "country": "PH", "group": "亚太",
+      "last_seen": 0, "last_seen_ago": 120,
+      "metrics": null,
+      "os": "Alpine Linux 3.20", "kernel": "6.6.52", "arch": "x86_64", "virt": "lxc",
+      "cpu_name": "QEMU Virtual CPU", "cpu_cores": 1,
+      "mem_total": 536870912, "swap_total": 0, "disk_total": 10737418240,
+      "agent_version": "1.2.0", "price": 0, "currency": "CNY", "billing_cycle": "",
+      "expires_at": null, "expires_in": null, "traffic_limit": 0, "traffic_mode": "sum", "traffic_reset_day": 1,
+      "total_rx": 0, "total_tx": 0, "month_rx": 0, "month_tx": 0, "month_start": "", "day_rx": 0, "day_tx": 0
+    }
+  ]
+}

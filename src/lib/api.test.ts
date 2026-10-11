@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
-import { groupView, groupsOf, safeNodes, sample, speedHistory, type Node } from "./api.ts"
+import { groupView, groupsOf, offlineSeconds, safeNodes, sample, speedHistory, type Node } from "./api.ts"
 
 const node = { id: 1, metrics: { uptime: 100, cpu: 1, load: [0.1, 0.2, 0.3],
   mem_total: 1024, mem_used: 512, swap_total: 0, swap_used: 0, disk_total: 2048, disk_used: 1024,
@@ -50,3 +50,11 @@ assert.equal(speedHistory.has("东京"), false)
 sample([live("*", 5), live("", 7)])
 assert.deepEqual([speedHistory.get(null)?.at(-1)?.rx, speedHistory.get("*")?.at(-1)?.rx], [12, 5])
 console.log("throughput is kept per group")
+
+// 离线时长（ls 的 off 列 / cat 的 last 行）：优先用 hub 算好的 last_seen_ago —— 访客
+// 浏览器时钟偏了也照样对；老 hub 没有这个字段，才退回「现在 − last_seen」自己算。
+assert.equal(offlineSeconds({ last_seen_ago: 120, last_seen: 999 }, 1e12), 120, "有 last_seen_ago 就用它（不看本地时钟）")
+assert.equal(offlineSeconds({ last_seen_ago: null, last_seen: 0 }), null, "从未上报 → null（渲染成「—」）")
+assert.equal(offlineSeconds({ last_seen: 1000 }, 1_005_000), 5, "老 hub 退回 now − last_seen")
+assert.equal(offlineSeconds({ last_seen: 1000 }, 995_000), 0, "时钟偏快也不出负数")
+console.log("offline durations prefer the hub clock")

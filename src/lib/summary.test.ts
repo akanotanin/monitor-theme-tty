@@ -1,7 +1,7 @@
 // 概览卡片的合计口径：全站加总、掉线的机器不贡献速率、最忙的那台按 CPU 占用选。
 // 跑法同另外两个：`npm test`（Node 自己剥类型，不需要 runner）。
 // 没有任何东西 import 它，所以不进 bundle。
-import { summarize, type Fleet } from "./summary.ts"
+import { fleetTotals, summarize, type Fleet } from "./summary.ts"
 import type { Node } from "./api.ts"
 
 let failed = 0
@@ -69,6 +69,24 @@ eq([silent.busiest, silent.netRx, silent.online], [null, 0, 1], "在线无指标
 // 老 hub 少了 day_rx/day_tx：缺的按 0 算，不能让合计变成 NaN。
 const legacy = { ...node(1, { total_rx: TB }), day_rx: undefined, day_tx: undefined } as unknown as Node
 eq(summarize([legacy]).dayRx, 0, "缺 day_rx 的老 hub 按 0 算（不是 NaN）")
+
+// fleetTotals（neofetch 名片的合计口径）：只统计**在线且有指标**的机器 —— 离线机器的
+// 读数没有上报，算进去「用了多少 / 一共多少」会失真。
+{
+  const up = (id: number, m: Partial<NonNullable<Node["metrics"]>>) => node(id, { online: true, metrics: metrics(m) })
+  const totals = fleetTotals([
+    up(1, { mem_used: 1 * GB, mem_total: 2 * GB, swap_used: 0, swap_total: 0, disk_used: 10 * GB, disk_total: 40 * GB, uptime: 100 }),
+    up(2, { mem_used: 3 * GB, mem_total: 2 * GB, swap_used: 1 * GB, swap_total: 2 * GB, disk_used: 0, disk_total: 0, uptime: 400 }),
+    node(3, { online: false, metrics: metrics({ uptime: 99999, mem_used: 99 * GB }) }),
+  ])
+  eq(totals.reporting, 2, "离线的机器不进合计")
+  eq([totals.memUsed, totals.memTotal], [4 * GB, 4 * GB], "内存只算在线机器")
+  eq([totals.swapUsed, totals.swapTotal], [1 * GB, 2 * GB], "swap 有开才计入")
+  eq(totals.diskTotal, 40 * GB, "磁盘总量")
+  eq(totals.longestUp, { name: "节点2", seconds: 400 }, "最久在线取在线机器里 uptime 最大的")
+  const silent = fleetTotals([node(1), node(2, { online: true, metrics: null })])
+  eq([silent.reporting, silent.longestUp, silent.memTotal], [0, null, 0], "一台都没在报 → 全 0 / null")
+}
 
 if (failed) {
   console.error(`\n${failed} 处不符`)

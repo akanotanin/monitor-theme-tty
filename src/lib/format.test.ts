@@ -4,7 +4,7 @@
 //
 // Nothing imports it, so the bundle never includes it.
 import {
-  axisBytes, axisTop, bytes, cpuName, daysUntil, despike, osName, pair, quarters, rate, timeTicks, uptime,
+  axisBytes, axisTop, bytes, cpuName, daysUntil, despike, duration, osName, pair, quarters, rate, timeTicks, uptime,
 } from "./format.ts"
 
 let failed = 0
@@ -119,6 +119,14 @@ eq(uptime(0), "—", "没上报过就不写时长")
 eq(uptime(90), "1 分", "不足一小时")
 eq(uptime(3 * 3600 + 25 * 60), "3 小时 25 分", "不足一天")
 eq(uptime(2 * 86400 + 5 * 3600), "2 天 5 小时", "超过一天不再写分钟")
+
+// duration：「离线多久」那句口语时长（ls 的 off 列 / cat 的 last 行共用同一个读数）。
+eq(duration(0), "0 秒", "刚掉线")
+eq(duration(42), "42 秒", "不足一分钟")
+eq(duration(120), "2 分钟", "不足一小时")
+eq(duration(3 * 3600 + 5 * 60), "3 小时", "不足一天")
+eq(duration(2 * 86400 + 23 * 3600), "2 天", "超过一天不再写小时")
+eq(duration(Number.NaN), "—", "坏输入退化成破折号")
 
 // despike：孤立的尖峰被拉回邻域，持续的高延迟保留，超时仍是缺口。
 {

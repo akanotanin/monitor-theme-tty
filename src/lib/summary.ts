@@ -61,3 +61,49 @@ export function summarize(nodes: Node[]): Fleet {
   }
   return fleet
 }
+
+/**
+ * 机群「合计」读数（neofetch 那张名片用）。口径：只统计**此刻在线且有实时指标**的机器 ——
+ * 离线机器的读数没有上报，把它们的总量也算进去会让「用了多少 / 一共多少」失真。
+ * 一台都没在报时全是 0，渲染层负责把它画成「—」。
+ */
+export type Totals = {
+  /** 报了指数的机器台数。 */
+  reporting: number
+  memUsed: number
+  memTotal: number
+  swapUsed: number
+  swapTotal: number
+  diskUsed: number
+  diskTotal: number
+  /** 在线机器里 uptime 最长的那台（没有一台报过时 null）。 */
+  longestUp: { name: string; seconds: number } | null
+}
+
+export function fleetTotals(nodes: Node[]): Totals {
+  const totals: Totals = {
+    reporting: 0,
+    memUsed: 0,
+    memTotal: 0,
+    swapUsed: 0,
+    swapTotal: 0,
+    diskUsed: 0,
+    diskTotal: 0,
+    longestUp: null,
+  }
+  for (const node of nodes) {
+    if (!node.online || !node.metrics) continue
+    const m = node.metrics
+    totals.reporting++
+    totals.memUsed += m.mem_used || 0
+    totals.memTotal += m.mem_total || node.mem_total || 0
+    totals.swapUsed += m.swap_used || 0
+    totals.swapTotal += m.swap_total || node.swap_total || 0
+    totals.diskUsed += m.disk_used || 0
+    totals.diskTotal += m.disk_total || node.disk_total || 0
+    if (m.uptime > 0 && (!totals.longestUp || m.uptime > totals.longestUp.seconds)) {
+      totals.longestUp = { name: node.name, seconds: m.uptime }
+    }
+  }
+  return totals
+}

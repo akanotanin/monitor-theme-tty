@@ -177,6 +177,25 @@ export function safeNodes(nodes: Node[]): Node[] {
 }
 
 /**
+ * 一台机器「离现在多久没上报数据」（秒）。hub 1.4.0 起公开视图里有 `last_seen_ago`，
+ * 是**按 hub 的时钟**算好的 —— 访客浏览器时钟偏了（快 8 小时那种）也照样对。
+ * 老 hub 没有这个字段：退回「现在 − last_seen」自己算，只在访客时钟准的时候对。
+ * 从未上报过（两边都没有）返回 null。
+ */
+export function offlineSeconds(node: Pick<Node, "last_seen_ago" | "last_seen">, nowMs = Date.now()): number | null {
+  if (typeof node.last_seen_ago === "number" && Number.isFinite(node.last_seen_ago)) return Math.max(0, node.last_seen_ago)
+  if (node.last_seen > 0) return Math.max(0, Math.floor(nowMs / 1000) - node.last_seen)
+  return null
+}
+
+/**
+ * hub 1.4.0 起可以按 gzip 推帧（100 台在线时每帧约 110KB → 15KB）：请求参数带上 gzip，
+ * 帧就走二进制。**只在浏览器能解压时带**；站长登录着打开公开页、或 hub 是旧版时仍推
+ * 文本帧 —— 两种都要能收（见 useNodes 里的 onmessage）。
+ */
+const GZIP = typeof DecompressionStream === "function" ? "?gzip" : ""
+
+/**
  * Live node list. Uses the WebSocket the hub pushes every two seconds, falling
  * back to polling if it cannot be established.
  *
@@ -200,6 +219,9 @@ export function useNodes() {
     let retry: ReturnType<typeof setTimeout> | null = null
     let closed = false
     let visible = document.visibilityState !== "hidden"
+    // 在途的那一条 /api/nodes：切到后台时把它 abort 掉（1.4.0 适配清单的「丢弃在途请求」——
+    // 藏起来的页面不该在几秒后再被一条迟到的响应改一次数据）。
+    let inflight: AbortController | null = null
 
     const receive = (list: Node[]) => {
       const safe = safeNodes(list)
@@ -209,15 +231,26 @@ export function useNodes() {
       setClosed(false)
     }
 
-    const fetchOnce = () =>
-      api<{ nodes: Node[] }>("/nodes")
-        .then((d) => receive(d.nodes))
+    const fetchOnce = () => {
+      inflight?.abort()
+      const ac = new AbortController()
+      inflight = ac
+      return api<{ nodes: Node[] }>("/nodes", { signal: ac.signal })
+        .then((d) => {
+          if (ac.signal.aborted) return
+          receive(d.nodes)
+        })
         .catch((e: Error) => {
+          if (ac.signal.aborted || e?.name === "AbortError") return // 自己取消的，不是故障
           setError(e.message)
           if (e instanceof ApiError && e.status === 401) setClosed(true)
         })
+        .finally(() => {
+          if (inflight === ac) inflight = null
+        })
+    }
 
-    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws${GZIP}`
     // A hub restart closes every stream. Without reconnecting, a page that
     // outlives a deploy would remain on the fallback poll for the rest of its
     // life, refreshing at a fifth of the live rate with no indication.
@@ -230,15 +263,30 @@ export function useNodes() {
         return
       }
       socket = ws
+      // gzip 帧走二进制（blob）；文本帧（旧 hub、或站长登录着看的完整视图）是字符串。
+      ws.binaryType = "blob"
+      // 解压是异步的：按到达顺序串一条 Promise 链，别让先后两帧乱序落进 store。
+      let decoded = Promise.resolve()
       ws.onmessage = (event) => {
-        // 重连换代之后，旧连接迟到的帧不算数。
-        if (socket !== ws) return
-        receive(JSON.parse(event.data).nodes)
-        // The stream has returned; the poll was only covering for it.
-        if (poll) {
-          clearInterval(poll)
-          poll = null
-        }
+        const source = ws
+        decoded = decoded
+          .then(async () => {
+            const text =
+              typeof event.data === "string"
+                ? event.data
+                : await new Response(event.data.stream().pipeThrough(new DecompressionStream("gzip"))).text()
+            // 重连换代之后，旧连接迟到的帧不算数（它描述的不是现在这一刻）。
+            if (socket !== source) return
+            receive(JSON.parse(text).nodes)
+            // The stream has returned; the poll was only covering for it.
+            if (poll) {
+              clearInterval(poll)
+              poll = null
+            }
+          })
+          .catch(() => {
+            // 解不开 / 解析不了的帧直接丢掉，链子继续 —— 不能让它打断后面的帧。
+          })
       }
       ws.onerror = () => ws.close()
       ws.onclose = () => {
@@ -258,8 +306,10 @@ export function useNodes() {
         fetchOnce()
         if (!socket || socket.readyState > WebSocket.OPEN) connect()
       } else {
-        // 藏起来：连接让出去（它自己那条 onclose 见 visible=false，不会挂上轮询/重连）。
+        // 藏起来：连接让出去（它自己那条 onclose 见 visible=false，不会挂上轮询/重连），
+        // 在途的请求也一起扔掉。
         socket?.close()
+        inflight?.abort()
         if (poll) { clearInterval(poll); poll = null }
         if (retry) { clearTimeout(retry); retry = null }
       }

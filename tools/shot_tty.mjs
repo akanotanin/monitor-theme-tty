@@ -89,6 +89,10 @@ const run = async (cmd, wait = 1300) => {
 // 拍在光标熄灭的那 500ms 里，看起来像没有光标。
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
+// 给存储里放一枚固定的「上一场会话时间」：开机第一行 Last login 因此有真实时间戳可看，
+// 而且每次拍出来的图完全一致（固定值，不是 now）。首次访问的「首次登录」也是真实形态，
+// 只是预览图想要它平常的样子。
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('tty:last_login', '${Date.parse('2026-10-10T21:33:07+08:00')}') } catch {}` })
 await send('Page.navigate', { url: BASE + '/' })
 await waitPrompt()
 await sleep(4200) // 开机序列（3 行）+ 自动 ls
@@ -128,6 +132,8 @@ await run('top'); await shot('03-top')
 await run('map'); await shot('04-map')
 await run(`ping ${tokyo}`, 4800); await shot('05-ping')
 await run(`charts ${tokyo}`, 4800); await shot('06-charts')
+await run('neofetch'); await shot('06b-neofetch')
+await run('man cat'); await shot('06c-man')
 await run('help'); await shot('07-help')
 await run('grep 东京'); await shot('08-grep')
 await run('history'); await shot('09-history')
@@ -141,6 +147,7 @@ await waitPrompt()
 await sleep(4200)
 await shot('12-mobile-home')
 await run(`cat ${first}`); await shot('13-mobile-cat')
+await run('neofetch'); await shot('15-mobile-neofetch')
 await run('map'); await shot('14-mobile-map')
 
 console.log(errors.length ? `控制台异常 ${errors.length} 条:\n` + errors.join('\n') : '控制台无异常')

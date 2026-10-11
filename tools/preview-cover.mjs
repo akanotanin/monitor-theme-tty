@@ -60,8 +60,8 @@ body::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;
   <div style="font-size:22px;margin-top:26px;line-height:1.95">
     <span class="dim">#</span> 整站是一场 ssh 会话 —— 命令都能真敲<br>
     <span class="dim">#</span> ls 列表 · cat 详情 · top 概览 · ping 延迟<br>
-    <span class="dim">#</span> charts 走势 · map 字符世界地图<br>
-    <span class="dim">#</span> ↑↓ 历史 · Tab 补全 · Ctrl+L 清屏
+    <span class="dim">#</span> charts 走势 · map 字符地图 · neofetch 名片<br>
+    <span class="dim">#</span> man 手册 · ↑↓ 历史 · Tab 补全 · exit 重连
   </div>
 </div>
 

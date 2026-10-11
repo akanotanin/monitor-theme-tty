@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""从主题自带的站标源图（`preview-src/site-icon.png`，不进包）生成 hub 1.4.0 要的三份兜底文件：
+"""从主题自带的站标源图（`preview-src/site-icon.png`，不进包）生成 hub 1.4.0 要的四份兜底文件：
 
     public/favicon.svg        标签页/书签图标 —— 一张内嵌 base64 PNG 的 SVG（16×16 与 32×32
                               都是位图缩下去的，矢量描一遍反而更糊）。hub 的「站点图标」没设
@@ -9,16 +9,19 @@
                               多尺寸 ICO，免得它们拿到的是回落页（HTML）。
     public/apple-touch-icon.png  iOS 主屏幕图标 —— 180×180、**不透明**（iOS 会把透明的填黑，
                               所以照 hub 面板的做法铺一层白底）。
+    public/apple-touch-icon-precomposed.png  与上一条同一份字节 —— 老 iOS 不看 <link> 直接来
+                              要这个老名字；少了它 iOS 拿到的是回落页（HTTP 200 的 text/html），
+                              主屏图标就是空的。
 
-为什么是这三个名字：hub 1.4.0 的 `ICON_PATHS` 只认 `/favicon.svg`、`/favicon.ico`、
-`/apple-touch-icon.png`（外加 precomposed 与 `/admin/` 那几份）——站长在面板上传站点图标后
-这几条路径全部改由 hub 回答（带版本号），没设时回落到主题目录里的同名文件。所以主题只要把
-这三份放好，就同时管住了「没设图标」与「设了图标」两种状态。
+为什么是这四个名字：hub 1.4.0 的 `ICON_PATHS` 只认 `/favicon.svg`、`/favicon.ico`、
+`/apple-touch-icon.png`、`/apple-touch-icon-precomposed.png`（外加 `/admin/` 那几份）——
+站长在面板上传站点图标后这几条路径全部改由 hub 回答（带版本号），没设时回落到主题目录里的
+同名文件。所以主题只要把这四份放好，就同时管住了「没设图标」与「设了图标」两种状态。
 
 跑法：uv run --with pillow python tools/make_icons.py [--check]
-    --check 只比对（不写盘），用来验证仓库里的三份产物确实由这张源图生成。
+    --check 只比对（不写盘），用来验证仓库里的四份产物确实由这张源图生成。
 
-源图放在 preview-src/ 而不是 public/：public/ 里的东西会被原样打进主题包，而这三份产物已经
+源图放在 preview-src/ 而不是 public/：public/ 里的东西会被原样打进主题包，而这四份产物已经
 把源图的内容带上去了，再带一份 140×140 的原图只是白占体积。
 """
 import base64
@@ -33,6 +36,7 @@ ROOT = os.path.join(HERE, "..")
 SRC = os.path.join(ROOT, "preview-src", "site-icon.png")
 SVG = os.path.join(ROOT, "public", "favicon.svg")
 TOUCH = os.path.join(ROOT, "public", "apple-touch-icon.png")
+TOUCH_PRE = os.path.join(ROOT, "public", "apple-touch-icon-precomposed.png")
 ICO = os.path.join(ROOT, "public", "favicon.ico")
 
 # 内嵌位图的边长：顶栏那枚圆标是 32px（视网膜屏 2×/3× → 64/96 设备像素），
@@ -99,6 +103,10 @@ def main() -> int:
         if have != touch:
             print("★ public/apple-touch-icon.png 与源图不一致")
             ok = False
+        have = open(TOUCH_PRE, "rb").read() if os.path.exists(TOUCH_PRE) else b""
+        if have != touch:
+            print("★ public/apple-touch-icon-precomposed.png 与源图不一致（应与 apple-touch-icon.png 同字节）")
+            ok = False
         have = open(ICO, "rb").read() if os.path.exists(ICO) else b""
         if have != ico:
             print("★ public/favicon.ico 与源图不一致")
@@ -107,10 +115,12 @@ def main() -> int:
         return 0 if ok else 1
     open(SVG, "w", encoding="utf-8", newline="\n").write(svg)
     open(TOUCH, "wb").write(touch)
+    open(TOUCH_PRE, "wb").write(touch)
     open(ICO, "wb").write(ico)
     print(f"public/favicon.svg        {len(svg)} B（内嵌 {FAVICON_PX}×{FAVICON_PX} PNG）")
     print(f"public/favicon.ico        {len(ico)} B（16/32/48 多尺寸）")
     print(f"public/apple-touch-icon.png {len(touch)} B（{TOUCH_PX}×{TOUCH_PX}，白底不透明）")
+    print(f"public/apple-touch-icon-precomposed.png {len(touch)} B（与上一份同字节）")
     return 0
 
 
