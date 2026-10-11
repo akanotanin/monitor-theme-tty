@@ -2,7 +2,7 @@
   "name": "tty",
   "short": "tty",
   "description": "极简探针（Monitor）的终端会话主题：整站是一场 ssh 会话 —— ls 是节点列表、cat 是详情、top 是概览、neofetch 是名片，底部有一条能输入的命令行（help 看命令、man 看手册）。",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "akanotanin",
   "url": "https://github.com/akanotanin/monitor-theme-tty",
   "config": []
