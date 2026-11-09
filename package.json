@@ -1,15 +1,15 @@
 {
   "name": "monitor-theme-tty",
   "private": true,
-  "version": "1.1.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "vite --configLoader native",
+    "build": "tsc -b && vite build --configLoader native",
     "lint": "oxlint",
-    "test": "node src/lib/format.test.ts && node src/lib/api.test.ts && node src/lib/summary.test.ts && node src/lib/money.test.ts && node src/lib/notes.test.ts && node src/lib/ranges.test.ts && node src/lib/search.test.ts && node src/lib/map.test.ts",
+    "test": "node src/lib/format.test.ts && node src/lib/api.test.ts && node src/lib/summary.test.ts && node src/lib/money.test.ts && node src/lib/notes.test.ts && node src/lib/ranges.test.ts && node src/lib/search.test.ts && node src/lib/map.test.ts && node src/lib/health.test.ts",
     "check": "node scripts/check-config.mjs",
-    "preview": "vite preview",
+    "preview": "vite preview --configLoader native",
     "package": "npm run build && npm run check && node scripts/package.mjs"
   },
   "dependencies": {

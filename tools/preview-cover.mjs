@@ -1,3 +1,6 @@
+// ⚠️ v1 的静态封面生成器（旧配色与旧文案）。v2 的 preview*.png 是从实际页面截的，
+//    见 tools/shot_tty.mjs；保留此文件只作历史参考，不要再拿它生成 v2 预览。
+//
 // 生成主题预览图（preview.png = 面板卡片上那张）。
 //
 // 用法：node tools/preview-cover.mjs [输出路径]（默认 preview.png）

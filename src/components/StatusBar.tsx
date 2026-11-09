@@ -1,14 +1,27 @@
 import { useEffect, useState } from "react"
 
 import { REPO_URL } from "@/lib/meta"
+import { rate } from "@/lib/format"
 
 /**
- * 底部状态栏（tmux 的状态行）：会话名 / 窗口 / 在线数 / 署名 / 本地时钟。
- *
- * 时钟每秒一跳 —— 它只活在这一个小 span 里，页面其余部分不受影响。
- * 「Theme: tty」就是页脚署名（口径与其他主题一致），仓库建好后由 REPO_URL 变成链接。
+ * 底部 tmux 状态栏：会话名 / 当前窗口 / 在线台数 / 合计网速 / 署名 / 本地时钟。
+ * 只让时钟每秒重渲染这一小块。
  */
-export function StatusBar({ host, online, total }: { host: string; online: number; total: number }) {
+export function StatusBar({
+  host,
+  activeLabel,
+  online,
+  total,
+  netRx,
+  netTx,
+}: {
+  host: string
+  activeLabel: string
+  online: number
+  total: number
+  netRx: number
+  netTx: number
+}) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000)
@@ -17,18 +30,24 @@ export function StatusBar({ host, online, total }: { host: string; online: numbe
   const pad = (n: number) => String(n).padStart(2, "0")
   const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
   return (
-    <div className="statusbar" role="status" aria-label="会话状态">
-      <span className="text-phos">[tty]</span>
-      <span className="text-dim">0:shell*</span>
-      <span className="text-dim hidden sm:inline">{host}</span>
-      <span className="ml-auto flex items-center gap-3">
+    <footer className="statusbar" role="status" aria-label="会话状态">
+      <span className="status-badge">tty</span>
+      <span className="status-window">{activeLabel}*</span>
+      <span className="status-host">{host}</span>
+      <span className="status-sep" aria-hidden="true">│</span>
+      <span className="status-host hide-xs">visitor@pts0</span>
+      <div className="status-right">
         {total > 0 && (
           <span className="tnum" title={`在线 ${online} / 共 ${total} 台`}>
-            ↑ <b className="font-medium text-phos">{online}</b>
-            <span className="text-dim">/{total}</span>
+            <span className="status-arrow">↑</span> <span className="value">{online}</span>
+            <span>/{total}</span>
           </span>
         )}
-        <span className="text-dim">
+        <span className="tnum hide-xs" title="全部在线节点的合计实时网速">
+          <span className="text-muted">net</span> <span className="status-arrow">↓</span> <span className="amber">{rate(netRx)}</span>
+          {" "}<span className="status-arrow">↑</span> <span className="amber">{rate(netTx)}</span>
+        </span>
+        <span className="hide-xs">
           {REPO_URL ? (
             <a className="linkish" href={REPO_URL} target="_blank" rel="noreferrer">
               Theme: tty
@@ -37,8 +56,8 @@ export function StatusBar({ host, online, total }: { host: string; online: numbe
             "Theme: tty"
           )}
         </span>
-        <span className="text-dim tnum">{clock}</span>
-      </span>
-    </div>
+        <span className="tnum">{clock}</span>
+      </div>
+    </footer>
   )
 }

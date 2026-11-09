@@ -35,6 +35,7 @@ const asJson = (arg) => {
 }
 const CONFIG = asJson(process.argv[3]) ?? {}
 const NODES = asJson(process.argv[4]) ?? { nodes: [] }
+const SITE_NAME = process.env.SITE_NAME || 'tty 本地'
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -112,10 +113,43 @@ const server = createServer((req, res) => {
     }
     if (path === '/api/nodes') stats.nodesHits += 1
     if (/^\/api\/nodes\/\d+\/metrics$/.test(path)) stats.metrics += 1
+    const series = url.searchParams.get('series')
+    const metricNode = /^\/api\/nodes\/(\d+)\/metrics$/.exec(path)
+    const fakeHistory = (id) => {
+      const node = (NODES.nodes || []).find((n) => n.id === id)
+      const now = Math.floor(Date.now() / 1000)
+      const memTotal = node?.metrics?.mem_total || 2 * 1024 ** 3
+      const diskTotal = node?.metrics?.disk_total || 40 * 1024 ** 3
+      const swapTotal = node?.metrics?.swap_total || 0
+      const metrics = series === 'ping' ? [] : Array.from({ length: 120 }, (_, i) => {
+        const wave = Math.sin((i / 120) * Math.PI * 4 + id)
+        const noise = Math.sin(i * 2.17 + id * 3.1) * 0.06
+        return {
+          ts: now - (119 - i) * 720,
+          cpu: Math.max(0, Math.min(99, 22 + wave * 16 + noise * 30 + (id % 7) * 3)),
+          mem_used: Math.round(memTotal * (0.38 + wave * 0.08 + noise)),
+          disk_used: Math.round(diskTotal * (0.42 + wave * 0.03 + noise / 3)),
+          ...(swapTotal ? { swap_used: Math.round(swapTotal * (0.2 + wave * 0.05)) } : {}),
+          net_rx: Math.max(0, Math.round((2 + wave * 1.2 + noise) * 1024 * 1024)),
+          net_tx: Math.max(0, Math.round((0.8 + wave * 0.5 + noise) * 1024 * 1024)),
+        }
+      })
+      const ping = series === 'metrics' ? [] : [1, 2, 3].flatMap((task) => Array.from({ length: 120 }, (_, i) => {
+        const jitter = Math.sin(i * 1.7 + task * 2.9 + id) * 12
+        const drop = (i * 37 + task * 11 + id) % 61 === 0
+        return { task_id: task, ts: now - (119 - i) * 720, latency: drop ? null : Math.max(1, 28 + task * 18 + jitter) }
+      }))
+      return {
+        metrics,
+        ping,
+        probes: { 1: '电信', 2: '联通', 3: '移动' },
+        loss: { 1: 0, 2: 1.7, 3: 0 },
+      }
+    }
     const body =
-      path === '/api/me' ? { authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: 'tty 本地', history_days: 30 } :
+      path === '/api/me' ? { authed: false, github: false, public_page: true, site: `http://127.0.0.1:${PORT}`, site_name: SITE_NAME, history_days: 30 } :
       path === '/api/nodes' ? NODES :
-      /^\/api\/nodes\/\d+\/metrics$/.test(path) ? { metrics: [], ping: [], probes: {}, loss: {} } :
+      metricNode ? fakeHistory(Number(metricNode[1])) :
       path.endsWith('/config') ? CONFIG :
       path === '/api/version' ? { version: '1.4.1' } : {}
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })

@@ -1,56 +1,68 @@
 /**
- * tty —— 整页就是一场 ssh 会话。
+ * tty v2 —— 整个页面是一场 ssh 会话，也是一个终端窗口。
  *
- * 结构：一段会生长的「抄本」（transcript）+ 末尾一条真能输入的命令行 + 底部状态栏。
- *   · 开机：数据到位后按 180ms 一行打出三条系统行，然后自动执行 `ls`；
- *   · 交互：↑↓ 翻历史、Tab 补全（命令名与节点名）、Ctrl+L 清屏、Ctrl+C 中断；
- *     没聚焦时直接敲字也会自动聚焦（「直接开打」）；
- *   · 点输出里的节点名 = 执行 `cat <节点>`（抄本继续长，跟真终端一样）；
- *   · 新条目出现时滚到底；页面往上翻着看时，后台的数据刷新**不会**把你拽回去。
+ * 结构：顶部 tmux 窗口栏 + 会生长的抄本（transcript）+ 底部固定命令行 + tmux 状态栏。
+ * 开机：Last login、两条 [ OK ]、一条 [WARN ]，然后自动执行 `motd`；登录横幅之后
+ * 提示符交还给访客。真实命令仍是命令：ls 是表、cat 是详情、top 是概览、health 是巡检。
  *
- * 所有输出都是活组件：节点推送每几秒一次，`ls` 的进度条、`top` 的数字跟着走。
+ * 交互细节：
+ *   · ↑↓ 历史、Tab 补全（命令与节点名）、Ctrl+L 清屏、Ctrl+C 中断、Esc 清空当前行；
+ *   · 抄本只在「本来就在底部」时自动跟随新数据，往上翻不会被后台刷新拽回去；
+ *   · 没聚焦时直接敲可打印字符 → 自动聚焦并补上这个字符（桌面上打开就能敲）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { PromptText } from "@/components/PromptText"
 import { StatusBar } from "@/components/StatusBar"
+import { TopBar, type StreamState, type WindowId } from "@/components/TopBar"
 import { api, useNodes } from "@/lib/api"
+import { healthOf } from "@/lib/health"
 import { LAST_LOGIN_KEY, TITLE_CACHE_KEY, type Me } from "@/lib/meta"
+import { summarize } from "@/lib/summary"
 import { readStore, writeStore } from "@/lib/storage"
-import { CommandOutput, PromptText, type Ctx } from "@/session/outputs"
-import { complete, parse, type Parsed } from "@/session/parse"
+import { CommandOutput, type Ctx } from "@/session/outputs"
+import { COMMANDS, complete, hasUsageError, parse, type Parsed } from "@/session/parse"
+
+type LineTone = "muted" | "ok" | "warn" | "err"
 
 type NewEntry =
-  | { kind: "sys"; text: string }
-  | { kind: "ok"; text: string }
-  | { kind: "err"; text: string }
-  | { kind: "echo"; cmd: string }
-  | { kind: "out"; parsed: Parsed }
+  | { kind: "line"; text: string; tone?: LineTone; tag?: string }
+  | { kind: "cmd"; cmd: string; parsed: Parsed }
 
-/** 抄本里的一条：NewEntry 再挂一个自增 id 当 React key。 */
 type Entry = NewEntry & { id: number }
 
+const TONE_CLS: Record<LineTone, string> = {
+  muted: "text-muted",
+  ok: "text-green",
+  warn: "text-amber",
+  err: "text-magenta",
+}
+
+const TAB_OF: Record<string, WindowId> = { ls: "ls", top: "top", map: "map", help: "help" }
+
 function EntryView({ e, ctx, host }: { e: Entry; ctx: Ctx; host: string }) {
-  switch (e.kind) {
-    case "sys":
-      return <div className="whitespace-pre-wrap text-dim">{e.text}</div>
-    case "ok":
-      return (
-        <div>
-          <span className="text-phos">[ OK ]</span> {e.text}
-        </div>
-      )
-    case "err":
-      return <div className="whitespace-pre-wrap text-red">{e.text}</div>
-    case "echo":
-      return (
-        <div className="whitespace-pre-wrap">
-          <PromptText host={host} />
-          <span>{e.cmd}</span>
-        </div>
-      )
-    case "out":
-      return <CommandOutput parsed={e.parsed} ctx={ctx} />
+  if (e.kind === "line") {
+    return (
+      <div className={`bootline ${TONE_CLS[e.tone ?? "muted"]}`}>
+        {e.tag ? <span className="font-medium">[{e.tag}]</span> : null}
+        {e.tag ? " " : null}
+        <span>{e.text}</span>
+      </div>
+    )
   }
+  const bad = hasUsageError(e.parsed) || (e.parsed.name === "health" && !healthOf(ctx.nodes).ok)
+  return (
+    <section className="cmd">
+      <div className="cmd-echo">
+        <PromptText host={host} />
+        <span className="cmd-text">{e.cmd}</span>
+        <span className={`cmd-badge ${bad ? "err" : "ok"}`}>{bad ? "[1] ERR" : "[0] OK"}</span>
+      </div>
+      <div className="cmd-body">
+        <CommandOutput parsed={e.parsed} ctx={ctx} />
+      </div>
+    </section>
+  )
 }
 
 export default function App() {
@@ -61,10 +73,19 @@ export default function App() {
   const [input, setInput] = useState("")
   const [history, setHistory] = useState<string[]>([])
   const [histIdx, setHistIdx] = useState(-1)
+  const [active, setActive] = useState<WindowId>("shell")
+  const [atBottom, setAtBottom] = useState(true)
+  const [caretLeft, setCaretLeft] = useState(0)
+  const [focused, setFocused] = useState(false)
+
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const promptRef = useRef<HTMLDivElement | null>(null)
+  const transcriptRef = useRef<HTMLDivElement | null>(null)
+  const innerRef = useRef<HTMLDivElement | null>(null)
+  const stickRef = useRef(true)
   const idRef = useRef(0)
   const booted = useRef(false)
+  const timers = useRef<number[]>([])
+  const measure = useRef<CanvasRenderingContext2D | null>(null)
 
   const host = me?.site_name || "tty"
 
@@ -72,41 +93,69 @@ export default function App() {
     setEntries((prev) => [...prev.slice(-400), { ...e, id: ++idRef.current }])
   }, [])
 
-  const scrollBottom = useCallback(() => {
-    requestAnimationFrame(() => promptRef.current?.scrollIntoView({ block: "nearest" }))
+  const scrollToBottom = useCallback(() => {
+    const el = transcriptRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [])
+
+  const followBottom = useCallback(() => {
+    stickRef.current = true
+    setAtBottom(true)
+    requestAnimationFrame(scrollToBottom)
+  }, [scrollToBottom])
+
+  const clearTimers = useCallback(() => {
+    for (const t of timers.current) window.clearTimeout(t)
+    timers.current = []
   }, [])
 
   /**
-   * 开场（首次挂载与 `exit` 之后的重连共用）。Last login 读上一场会话记下的时间戳，
-   * 随即把这一场的时间写回去 —— 下次进来看到的就是「上一次」。存储被禁用时读回 null，
-   * 退化成「首次登录」，其余照常（读写都走 storage.ts 的安全包装，不抛异常）。
+   * 开场（首次挂载与 exit 后的重连共用）。Last login 读上一场会话的开始时间，
+   * 随即把这一场的时间写回去；随后挂载机群、打印 motd。
    */
   const startSession = useCallback(
     (opts: { fresh: boolean }) => {
+      clearTimers()
       const list = nodes ?? []
       const up = list.filter((n) => n.online).length
+      const down = list.length - up
       const stored = Number(readStore(LAST_LOGIN_KEY))
       const last = Number.isFinite(stored) && stored > 0 ? new Date(stored).toLocaleString("zh-CN", { hour12: false }) : "首次登录"
       writeStore(LAST_LOGIN_KEY, String(Date.now()))
+
+      if (opts.fresh) {
+        setEntries([])
+        setHistory([])
+        setInput("")
+        setHistIdx(-1)
+        setActive("shell")
+      }
+
       const seq: (() => void)[] = [
-        () => push({ kind: "sys", text: `Last login: ${last} on pts/0` }),
-        () => push({ kind: "ok", text: "hub 连接已建立" }),
-        () => push({ kind: "ok", text: `机群已挂载 — ${list.length} 台 · ${up} 在线` }),
+        () => push({ kind: "line", text: `Last login: ${last} on pts/0`, tone: "muted" }),
+        () => push({ kind: "line", text: "hub link established — websocket · /api/ws", tone: "ok", tag: " OK " }),
+        () => push({ kind: "line", text: `fleet mounted — ${list.length} nodes · ${up} online`, tone: "ok", tag: " OK " }),
+        ...(down > 0
+          ? [() => push({ kind: "line", text: `${down} nodes unreachable — type health`, tone: "warn", tag: "WARN" })]
+          : []),
         () => {
-          push({ kind: "echo", cmd: "ls" })
-          push({ kind: "out", parsed: { name: "ls", args: [], raw: "ls" } })
-          scrollBottom()
+          push({ kind: "cmd", cmd: "motd", parsed: { name: "motd", args: [], raw: "motd" } })
+          followBottom()
         },
       ]
-      if (opts.fresh) setEntries([])
+      followBottom()
       const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches
       if (reduce) {
         seq.forEach((f) => f())
         return
       }
-      seq.forEach((f, i) => window.setTimeout(f, 180 * (i + 1)))
+      seq.forEach((f, i) => {
+        const t = window.setTimeout(f, 120 * (i + 1))
+        timers.current.push(t)
+      })
     },
-    [nodes, push, scrollBottom],
+    [clearTimers, followBottom, nodes, push],
   )
 
   const runCommand = useCallback(
@@ -118,20 +167,19 @@ export default function App() {
       const p = parse(text)
       if (p.name === "clear") {
         setEntries([])
+        setActive("shell")
+        followBottom()
         return
       }
-      push({ kind: "echo", cmd: text })
-      // exit / logout：跟 ssh 一样断开，片刻后自己重连 —— 新的 Last login、重挂机群、重跑 ls。
+      push({ kind: "cmd", cmd: text, parsed: p })
+      setActive(TAB_OF[p.name] ?? "shell")
+      followBottom()
       if (p.name === "exit" || p.name === "logout") {
-        push({ kind: "sys", text: `Connection to ${host} closed.` })
-        scrollBottom()
-        window.setTimeout(() => startSession({ fresh: true }), 900)
-        return
+        push({ kind: "line", text: `Connection to ${host} closed.`, tone: "muted" })
+        window.setTimeout(() => startSession({ fresh: true }), 800)
       }
-      push({ kind: "out", parsed: p })
-      scrollBottom()
     },
-    [push, scrollBottom, startSession, host],
+    [followBottom, host, push, startSession],
   )
 
   useEffect(() => {
@@ -140,7 +188,6 @@ export default function App() {
         setMe(m)
         setMeError("")
         if (m.site_name) {
-          // 存储被禁用时不抛异常、只是记不住（下次冷启动由 index.html 的内联脚本再问一次）。
           writeStore(TITLE_CACHE_KEY, m.site_name)
           document.title = m.site_name
           ;(window as unknown as { __titleOwned?: boolean }).__titleOwned = true
@@ -149,37 +196,59 @@ export default function App() {
       .catch((e: Error) => setMeError(e.message || "网络错误"))
   }, [])
 
-  // 开机序列：数据到位才开始；只跑一次（booted 守卫）。
+  // 数据到位才开始开机；只跑一次（booted 守卫）。
   useEffect(() => {
     if (booted.current || !me || !nodes) return
     booted.current = true
     startSession({ fresh: true })
   }, [me, nodes, startSession])
 
+  // 离开页面时把还没跑完的开场行清掉。
+  useEffect(() => () => clearTimers(), [clearTimers])
+
+  // ── 光标：真 input 里文字可见、选区可用；光标块按字符宽度自己画 ──────────
+  const syncCaret = useCallback(() => {
+    const el = inputRef.current
+    if (!el) return
+    if (!measure.current) {
+      const canvas = document.createElement("canvas")
+      measure.current = canvas.getContext("2d")
+    }
+    const ctx = measure.current
+    if (!ctx) return
+    const style = getComputedStyle(el)
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    const pos = el.selectionStart ?? el.value.length
+    const width = ctx.measureText(el.value.slice(0, pos)).width
+    const max = Math.max(0, el.clientWidth - 6)
+    setCaretLeft(Math.max(0, Math.min(max, width - el.scrollLeft)))
+    setFocused(document.activeElement === el)
+  }, [])
+
   const doComplete = useCallback(() => {
     const names = (nodes ?? []).map((n) => n.name)
     const r = complete(input, names)
     if (r.next !== null) {
       setInput(r.next)
+      requestAnimationFrame(syncCaret)
       return
     }
     if (r.candidates.length) {
-      push({ kind: "echo", cmd: input })
-      push({ kind: "sys", text: r.candidates.join("  ") })
-      scrollBottom()
+      push({ kind: "line", text: r.candidates.join("  "), tone: "muted" })
+      followBottom()
     }
-  }, [input, nodes, push, scrollBottom])
+  }, [input, nodes, push, followBottom, syncCaret])
 
   const submit = useCallback(() => {
     if (!input.trim()) {
-      push({ kind: "echo", cmd: "" })
       setInput("")
-      scrollBottom()
       return
     }
     runCommand(input)
     setInput("")
-  }, [input, runCommand, push, scrollBottom])
+    setHistIdx(-1)
+    requestAnimationFrame(syncCaret)
+  }, [input, runCommand, syncCaret])
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -206,103 +275,192 @@ export default function App() {
       } else if (e.key === "Tab") {
         e.preventDefault()
         doComplete()
+      } else if (e.key === "Escape") {
+        e.preventDefault()
+        setInput("")
+        setHistIdx(-1)
       } else if ((e.key === "l" || e.key === "L") && e.ctrlKey) {
         e.preventDefault()
         setEntries([])
+        setActive("shell")
       } else if ((e.key === "c" || e.key === "C") && e.ctrlKey) {
         e.preventDefault()
-        if (input) push({ kind: "echo", cmd: input + "^C" })
+        if (input) push({ kind: "line", text: input + "^C", tone: "muted" })
         setInput("")
         setHistIdx(-1)
-        scrollBottom()
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        // 光标画在行尾（不追字符位置），左右键别让隐形光标偷偷跑掉
+        followBottom()
+      } else if ((e.key === "u" || e.key === "U") && e.ctrlKey) {
         e.preventDefault()
+        setInput("")
       }
     },
-    [submit, history, histIdx, doComplete, input, push, scrollBottom],
+    [submit, history, histIdx, doComplete, input, push, followBottom],
   )
 
-  // tail -f 行为：抄本变长（新条目、ping/charts 的数据迟到、ls 实时刷新）时，
-  // 只有你**本来就在底部**才跟着滚；往上翻着看的时候，后台的刷新绝不把你拽回去。
   useEffect(() => {
-    const term = document.querySelector(".term")
-    if (!term) return
-    const observer = new ResizeObserver(() => {
-      const el = document.documentElement
-      const nearBottom = el.scrollHeight - (window.scrollY + window.innerHeight) < 80
-      if (nearBottom) scrollBottom()
-    })
-    observer.observe(term)
-    return () => observer.disconnect()
-  }, [scrollBottom])
+    const el = inputRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => syncCaret())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [syncCaret])
 
-  // 「直接开打」：没聚焦时敲可打印字符 → 聚焦并把这个字符补进去。
+  useEffect(() => {
+    syncCaret()
+  }, [input, syncCaret])
+
+  // tail -f：只有本来就在底部才跟随；往上翻时绝不被数据刷新拽回去。
+  useEffect(() => {
+    if (stickRef.current) requestAnimationFrame(scrollToBottom)
+  }, [entries, scrollToBottom])
+
+  useEffect(() => {
+    const inner = innerRef.current
+    if (!inner) return
+    const ro = new ResizeObserver(() => {
+      if (stickRef.current) scrollToBottom()
+    })
+    ro.observe(inner)
+    return () => ro.disconnect()
+  }, [scrollToBottom])
+
+  const onScroll = useCallback(() => {
+    const el = transcriptRef.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 56
+    stickRef.current = near
+    setAtBottom(near)
+  }, [])
+
+  // 直接开打：没聚焦时敲可打印字符 → 聚焦并补进去。
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement | null
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable || t.closest("button, a"))) return
       if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.key.length !== 1) return
       ev.preventDefault()
       inputRef.current?.focus()
       setInput((v) => v + ev.key)
-      scrollBottom()
+      followBottom()
     }
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [scrollBottom])
+  }, [followBottom])
 
   const ctx: Ctx = useMemo(
     () => ({ nodes: nodes ?? [], me, run: runCommand, error, closed, history }),
     [nodes, me, runCommand, error, closed, history],
   )
 
+  const fleet = useMemo(() => summarize(nodes ?? []), [nodes])
+  const stream: StreamState = closed ? "closed" : error ? "poll" : "live"
+  const parsedInput = parse(input)
+  const info = COMMANDS.find((c) => c.name === parsedInput.name)
+  const hint = !input.trim()
+    ? "ls · top · health · map · help"
+    : info
+      ? info.summary
+      : "command not found — try help"
+
+  const onWindow = useCallback(
+    (id: WindowId, cmd?: string) => {
+      if (id === "shell") {
+        setActive("shell")
+        inputRef.current?.focus()
+        followBottom()
+        return
+      }
+      if (cmd) runCommand(cmd)
+    },
+    [followBottom, runCommand],
+  )
+
   return (
-    <div className="min-h-svh" data-slot="session">
-      <div
-        className="term"
-        onClick={(e) => {
-          const el = e.target as HTMLElement
-          if (el.closest("a,button,input,select,textarea")) return
-          inputRef.current?.focus()
-        }}
-      >
-        {entries.map((e) => (
-          <EntryView key={e.id} e={e} ctx={ctx} host={host} />
-        ))}
-        {!me && !meError && <div className="text-dim">{"# 正在连接 hub…"}</div>}
-        {meError && !me ? (
-          <div>
-            <span className="text-red">tty: hub 不可达 — {meError}</span>
-            <div className="text-dim">{"# 刷新页面重试"}</div>
-          </div>
-        ) : (
-          <div className="promptline" ref={promptRef} data-slot="prompt">
+    <div className="app">
+      <div className="window" data-slot="session">
+        <TopBar host={host} active={active} stream={stream} onWindow={onWindow} />
+        <div className="transcript-wrap">
+          <main
+            className="transcript"
+            ref={transcriptRef}
+            role="log"
+            aria-label="终端会话输出"
+            onScroll={onScroll}
+            onClick={(e) => {
+              const el = e.target as HTMLElement
+              if (el.closest("a,button,input,select,textarea")) return
+              if (window.getSelection()?.toString()) return
+              inputRef.current?.focus()
+            }}
+          >
+            <div className="session" ref={innerRef}>
+              {entries.map((e) => (
+                <EntryView key={e.id} e={e} ctx={ctx} host={host} />
+              ))}
+              {!me && !meError && <div className="bootline text-muted"># connecting to hub…</div>}
+              {me && !nodes && <div className="bootline text-muted"># waiting for the node stream…</div>}
+              {meError && !me && (
+                <div className="cmd">
+                  <div className="cmd-echo">
+                    <PromptText host={host} />
+                    <span className="cmd-text">ssh visitor@{host}</span>
+                    <span className="cmd-badge err">[1] ERR</span>
+                  </div>
+                  <div className="cmd-body">
+                    <div className="text-magenta">ssh: connect to host {host}: {meError}</div>
+                    <div className="text-muted">{"# 刷新页面重试，或检查 hub 是否在运行。"}</div>
+                    <button className="btn mt-2" onClick={() => location.reload()}>retry</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </main>
+          {!atBottom && (
+            <button className="jump" onClick={followBottom} aria-label="跳到最新输出">
+              ↓ follow
+            </button>
+          )}
+        </div>
+        <div className="promptdock" data-slot="prompt">
+          <div className="promptline">
             <PromptText host={host} />
-            <span className="whitespace-pre-wrap break-all">{input}</span>
-            <span className="cursor" aria-hidden="true" />
-            <input
-              ref={inputRef}
-              className="ghost-input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={onKeyDown}
-              onFocus={scrollBottom}
-              spellCheck={false}
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              enterKeyHint="go"
-              aria-label="命令输入（help 查看命令）"
-            />
+            <div className="prompt-main">
+              <input
+                ref={inputRef}
+                className="prompt-input"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                onKeyUp={syncCaret}
+                onClick={syncCaret}
+                onSelect={syncCaret}
+                onFocus={syncCaret}
+                onBlur={syncCaret}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                enterKeyHint="go"
+                aria-label="命令输入（输入 help 查看命令）"
+              />
+              <span className="block-caret" style={{ left: caretLeft }} data-idle={!focused} aria-hidden="true" />
+            </div>
+            <span className="prompt-hint">{hint}</span>
+            <span className="prompt-keys">
+              <span className="kbd">TAB</span> complete
+              <span className="kbd">↑↓</span> history
+            </span>
           </div>
-        )}
+        </div>
+        <StatusBar
+          host={host}
+          activeLabel={active === "shell" ? "0:shell" : active === "ls" ? "1:ls" : active === "top" ? "2:top" : active === "map" ? "3:map" : "4:help"}
+          online={fleet.online}
+          total={(nodes ?? []).length}
+          netRx={fleet.netRx}
+          netTx={fleet.netTx}
+        />
       </div>
-      <StatusBar
-        host={host}
-        online={(nodes ?? []).filter((n) => n.online).length}
-        total={(nodes ?? []).length}
-      />
     </div>
   )
 }

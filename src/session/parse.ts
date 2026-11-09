@@ -45,6 +45,17 @@ export const COMMANDS: CommandInfo[] = [
     ],
   },
   {
+    name: "health",
+    usage: "health",
+    summary: "巡检：离线、高负载、即将到期与流量告警",
+    example: () => "health",
+    man: [
+      "把机群里需要人管的事收成一张巡检单：离线机器、CPU / 内存 / 磁盘高负载、14 天内到期、流量用掉九成。",
+      "有告警时命令返回 [1] ERR，全部正常返回 [0] OK —— 和真的巡检脚本一样可以拿来做判断。",
+      "离线时长按 hub 的时钟算；高负载只看在线且有实时指标的机器。",
+    ],
+  },
+  {
     name: "top",
     usage: "top",
     summary: "机群概览（在线数、最忙的一台、总网速 + 走势）",
@@ -148,11 +159,53 @@ export const COMMANDS: CommandInfo[] = [
     ],
   },
   {
+    name: "motd",
+    usage: "motd",
+    summary: "重新打印登录横幅",
+    hidden: true,
+    man: ["登录时自动执行一次：站点名、版本、机群概况、网速与快捷命令。清屏以后想再看一遍就敲它。"],
+  },
+  {
     name: "whoami",
     usage: "whoami",
     summary: "你是谁",
     hidden: true,
     man: ["回答你是谁：公开页上永远是 visitor —— 就算站长登录着看，这里也只看公开接口。"],
+  },
+  {
+    name: "pwd",
+    usage: "pwd",
+    summary: "当前目录",
+    hidden: true,
+    man: ["打印当前目录。访客永远在 /home/visitor。"],
+  },
+  {
+    name: "uname",
+    usage: "uname [-a]",
+    summary: "会话所在的主机",
+    hidden: true,
+    man: ["打印本站“主机”的内核信息 —— 其实是主题自己编的，不必太当真。"],
+  },
+  {
+    name: "date",
+    usage: "date",
+    summary: "本地时间",
+    hidden: true,
+    man: ["打印访客浏览器的本地时间（不是 hub 的时间）。"],
+  },
+  {
+    name: "echo",
+    usage: "echo <文本>",
+    summary: "把参数原样打出来",
+    hidden: true,
+    man: ["终端里最老实的一条命令：把参数原样打印出来。"],
+  },
+  {
+    name: "ssh",
+    usage: "ssh <地址>",
+    summary: "重新连本站（已经连着）",
+    hidden: true,
+    man: ["你已经在这场 ssh 会话里了 —— 再 ssh 一次只会得到一句提醒。"],
   },
   {
     name: "sudo",
@@ -167,9 +220,16 @@ export const COMMANDS: CommandInfo[] = [
     summary: "结束会话（片刻后自动重新登录）",
     hidden: true,
     man: [
-      "断开这场会话（与 ssh 里一样），片刻之后自动重新登录：新的 Last login、重新挂载机群、重跑一条 ls。",
+      "断开这场会话（与 ssh 里一样），片刻之后自动重新登录：新的 Last login、重新挂载机群、重新打印 motd。",
       "别名：logout。",
     ],
+  },
+  {
+    name: "logout",
+    usage: "logout",
+    summary: "exit 的别名",
+    hidden: true,
+    man: ["同 exit。"],
   },
 ]
 
@@ -178,6 +238,24 @@ export const COMMAND_NAMES = COMMANDS.map((c) => c.name)
 
 /** 需要「一台机器」作为参数的几个命令（补全用）。 */
 export const NODE_ARG_COMMANDS = new Set(["cat", "ping", "charts"])
+
+/** help 的分组：命令表本身仍是唯一来源，这里只决定展示顺序。 */
+export const COMMAND_GROUPS: { label: string; names: string[] }[] = [
+  { label: "fleet", names: ["ls", "top", "health", "map", "neofetch"] },
+  { label: "inspect", names: ["cat", "ping", "charts", "grep"] },
+  { label: "session", names: ["status", "man", "history", "clear", "help"] },
+]
+
+/** 缺参数 / 不认识 / sudo 这类注定失败的命令，prompt 行挂 [1] ERR。 */
+export function hasUsageError(p: Parsed): boolean {
+  const known = COMMANDS.some((c) => c.name === p.name)
+  if (!known) return true
+  if (p.name === "sudo") return true
+  if (p.name === "cat" || p.name === "ping" || p.name === "charts" || p.name === "grep" || p.name === "man") {
+    return p.args.length === 0
+  }
+  return false
+}
 
 export function parse(input: string): Parsed {
   const parts = input.trim().split(/\s+/)
