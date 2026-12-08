@@ -8,7 +8,7 @@
 export const THEME = "tty"
 
 /** 版本号（status 命令里显示；check-config 会与 theme.json 对拍）。 */
-export const THEME_VERSION = "1.1.0"
+export const THEME_VERSION = "1.1.1"
 
 /** 标签页标题的站名缓存键。 */
 export const TITLE_CACHE_KEY = "tty:site_name"
